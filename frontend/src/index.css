@@ -1,115 +1,284 @@
+@import url('https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+:root {
+    --bg-void: #050505;
+    --bg-surface: #0A0A0A;
+    --bg-surface-hover: #111111;
+    --border-amber: rgba(255, 176, 0, 0.4);
+    --border-amber-focus: rgba(255, 176, 0, 1);
+    --text-primary: #FFB000;
+    --text-secondary: #A37000;
+    --text-muted: #4A3300;
+    --status-online: #39FF14;
+    --status-offline: #D32F2F;
+    --status-warning: #FFB000;
+}
+
+* {
+    box-sizing: border-box;
+}
+
 body {
     margin: 0;
-    font-family:
-        -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Oxygen",
-        "Ubuntu", "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue",
-        sans-serif;
+    font-family: 'Share Tech Mono', monospace;
+    background-color: var(--bg-void);
+    color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
 }
 
-code {
-    font-family:
-        source-code-pro, Menlo, Monaco, Consolas, "Courier New", monospace;
+/* CRT Flicker Animation */
+@keyframes flicker {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.98; }
+    75% { opacity: 0.99; }
 }
 
+@keyframes scanline {
+    0% { transform: translateY(-100%); }
+    100% { transform: translateY(100vh); }
+}
+
+@keyframes blink {
+    0%, 50% { opacity: 1; }
+    51%, 100% { opacity: 0; }
+}
+
+@keyframes pulse-glow {
+    0%, 100% { text-shadow: 0 0 8px rgba(255, 176, 0, 0.6); }
+    50% { text-shadow: 0 0 16px rgba(255, 176, 0, 0.9); }
+}
+
+/* Scanlines Overlay */
+.scanlines-overlay {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: 
+        linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%),
+        linear-gradient(90deg, rgba(255, 0, 0, 0.03), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.03));
+    background-size: 100% 2px, 3px 100%;
+    pointer-events: none;
+    z-index: 9999;
+    animation: flicker 4s infinite;
+}
+
+/* Terminal Text Glow */
+.text-glow {
+    text-shadow: 0 0 8px rgba(255, 176, 0, 0.6);
+}
+
+.text-glow-strong {
+    text-shadow: 0 0 12px rgba(255, 176, 0, 0.8), 0 0 24px rgba(255, 176, 0, 0.4);
+}
+
+.text-glow-pulse {
+    animation: pulse-glow 2s ease-in-out infinite;
+}
+
+/* Cursor Blink */
+.cursor-blink {
+    animation: blink 1s step-end infinite;
+}
+
+/* Typography Classes */
+.font-terminal {
+    font-family: 'VT323', monospace;
+}
+
+.font-mono-tech {
+    font-family: 'Share Tech Mono', monospace;
+}
+
+.font-code {
+    font-family: 'JetBrains Mono', monospace;
+}
+
+/* Heading Styles */
+h1, .h1 {
+    font-family: 'VT323', monospace;
+    font-size: 3rem;
+    letter-spacing: -0.05em;
+    text-transform: uppercase;
+}
+
+h2, .h2 {
+    font-family: 'VT323', monospace;
+    font-size: 1.875rem;
+    letter-spacing: -0.025em;
+    text-transform: uppercase;
+}
+
+h3, .h3 {
+    font-family: 'VT323', monospace;
+    font-size: 1.25rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+@media (min-width: 640px) {
+    h1, .h1 { font-size: 3.75rem; }
+    h2, .h2 { font-size: 2.25rem; }
+    h3, .h3 { font-size: 1.5rem; }
+}
+
+/* Status Indicators */
+.status-online {
+    color: var(--status-online);
+    text-shadow: 0 0 8px rgba(57, 255, 20, 0.6);
+}
+
+.status-offline {
+    color: var(--status-offline);
+    text-shadow: 0 0 8px rgba(211, 47, 47, 0.6);
+}
+
+.status-warning {
+    color: var(--status-warning);
+    text-shadow: 0 0 8px rgba(255, 176, 0, 0.6);
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--bg-void);
+    border: 1px solid var(--border-amber);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--text-secondary);
+    border: 1px solid var(--border-amber-focus);
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-primary);
+}
+
+/* Selection */
+::selection {
+    background: var(--text-primary);
+    color: var(--bg-void);
+}
+
+/* Tailwind Overrides */
 @layer base {
     :root {
-        --background: 0 0% 100%;
-        --foreground: 0 0% 3.9%;
-        --card: 0 0% 100%;
-        --card-foreground: 0 0% 3.9%;
-        --popover: 0 0% 100%;
-        --popover-foreground: 0 0% 3.9%;
-        --primary: 0 0% 9%;
-        --primary-foreground: 0 0% 98%;
-        --secondary: 0 0% 96.1%;
-        --secondary-foreground: 0 0% 9%;
-        --muted: 0 0% 96.1%;
-        --muted-foreground: 0 0% 45.1%;
-        --accent: 0 0% 96.1%;
-        --accent-foreground: 0 0% 9%;
-        --destructive: 0 84.2% 60.2%;
+        --background: 0 0% 2%;
+        --foreground: 43 100% 50%;
+        --card: 0 0% 4%;
+        --card-foreground: 43 100% 50%;
+        --popover: 0 0% 4%;
+        --popover-foreground: 43 100% 50%;
+        --primary: 43 100% 50%;
+        --primary-foreground: 0 0% 2%;
+        --secondary: 43 100% 32%;
+        --secondary-foreground: 43 100% 50%;
+        --muted: 43 100% 13%;
+        --muted-foreground: 43 100% 32%;
+        --accent: 43 100% 50%;
+        --accent-foreground: 0 0% 2%;
+        --destructive: 0 72% 51%;
         --destructive-foreground: 0 0% 98%;
-        --border: 0 0% 89.8%;
-        --input: 0 0% 89.8%;
-        --ring: 0 0% 3.9%;
-        --chart-1: 12 76% 61%;
-        --chart-2: 173 58% 39%;
-        --chart-3: 197 37% 24%;
-        --chart-4: 43 74% 66%;
-        --chart-5: 27 87% 67%;
-        --radius: 0.5rem;
-    }
-    .dark {
-        --background: 0 0% 3.9%;
-        --foreground: 0 0% 98%;
-        --card: 0 0% 3.9%;
-        --card-foreground: 0 0% 98%;
-        --popover: 0 0% 3.9%;
-        --popover-foreground: 0 0% 98%;
-        --primary: 0 0% 98%;
-        --primary-foreground: 0 0% 9%;
-        --secondary: 0 0% 14.9%;
-        --secondary-foreground: 0 0% 98%;
-        --muted: 0 0% 14.9%;
-        --muted-foreground: 0 0% 63.9%;
-        --accent: 0 0% 14.9%;
-        --accent-foreground: 0 0% 98%;
-        --destructive: 0 62.8% 30.6%;
-        --destructive-foreground: 0 0% 98%;
-        --border: 0 0% 14.9%;
-        --input: 0 0% 14.9%;
-        --ring: 0 0% 83.1%;
-        --chart-1: 220 70% 50%;
-        --chart-2: 160 60% 45%;
-        --chart-3: 30 80% 55%;
-        --chart-4: 280 65% 60%;
-        --chart-5: 340 75% 55%;
+        --border: 43 100% 50% / 0.4;
+        --input: 43 100% 50% / 0.4;
+        --ring: 43 100% 50%;
+        --radius: 0;
+        --chart-1: 43 100% 50%;
+        --chart-2: 120 100% 54%;
+        --chart-3: 0 72% 51%;
+        --chart-4: 43 100% 32%;
+        --chart-5: 43 100% 13%;
     }
 }
 
 @layer base {
     * {
-        @apply border-border;
+        @apply border-[rgba(255,176,0,0.4)];
     }
     body {
-        @apply bg-background text-foreground;
+        @apply bg-[#050505] text-[#FFB000];
     }
 }
 
-@layer base {
-    [data-debug-wrapper="true"] {
-        display: contents !important;
+/* Component Overrides - Brutalist Style */
+@layer components {
+    .wh40k-card {
+        @apply bg-[#0A0A0A] border border-[rgba(255,176,0,0.4)] rounded-none p-4;
     }
+    
+    .wh40k-input {
+        @apply bg-transparent border-b border-[#FFB000] text-[#FFB000] focus:ring-0 focus:outline-none focus:bg-[rgba(255,176,0,0.1)] rounded-none px-2 py-1;
+    }
+    
+    .wh40k-button {
+        @apply bg-transparent border border-[#FFB000] text-[#FFB000] hover:bg-[#FFB000] hover:text-[#050505] transition-colors duration-150 rounded-none px-4 py-2 uppercase tracking-wider;
+    }
+    
+    .wh40k-button-danger {
+        @apply bg-transparent border border-[#D32F2F] text-[#D32F2F] hover:bg-[#D32F2F] hover:text-[#050505] transition-colors duration-150 rounded-none px-4 py-2 uppercase tracking-wider;
+    }
+    
+    .wh40k-table {
+        @apply w-full border-collapse;
+    }
+    
+    .wh40k-table th {
+        @apply bg-[#0A0A0A] border border-[rgba(255,176,0,0.4)] px-3 py-2 text-left text-xs uppercase tracking-[0.2em] text-[#A37000];
+    }
+    
+    .wh40k-table td {
+        @apply bg-[#050505] border border-[rgba(255,176,0,0.4)] px-3 py-2 text-sm;
+    }
+    
+    .wh40k-table tr:hover td {
+        @apply bg-[#0A0A0A];
+    }
+}
 
-    [data-debug-wrapper="true"] > * {
-        margin-left: inherit;
-        margin-right: inherit;
-        margin-top: inherit;
-        margin-bottom: inherit;
-        padding-left: inherit;
-        padding-right: inherit;
-        padding-top: inherit;
-        padding-bottom: inherit;
-        column-gap: inherit;
-        row-gap: inherit;
-        gap: inherit;
-        border-left-width: inherit;
-        border-right-width: inherit;
-        border-top-width: inherit;
-        border-bottom-width: inherit;
-        border-left-style: inherit;
-        border-right-style: inherit;
-        border-top-style: inherit;
-        border-bottom-style: inherit;
-        border-left-color: inherit;
-        border-right-color: inherit;
-        border-top-color: inherit;
-        border-bottom-color: inherit;
+/* ASCII Art Container */
+.ascii-art {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 8px;
+    line-height: 1;
+    color: var(--text-primary);
+    white-space: pre;
+    text-shadow: 0 0 4px rgba(255, 176, 0, 0.4);
+}
+
+@media (min-width: 640px) {
+    .ascii-art {
+        font-size: 10px;
     }
+}
+
+/* Remove all rounded corners globally */
+* {
+    border-radius: 0 !important;
+}
+
+/* Chart Tooltip Styling */
+.recharts-tooltip-wrapper .recharts-default-tooltip {
+    background-color: #0A0A0A !important;
+    border: 1px solid rgba(255, 176, 0, 0.6) !important;
+    border-radius: 0 !important;
+}
+
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-label {
+    color: #FFB000 !important;
+}
+
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-item {
+    color: #A37000 !important;
 }
