@@ -11,6 +11,8 @@ Facendo selezionare all'utente che server verificare inserendo da sè il codice 
 Fai oltretutto che i dati vengano salvati su tabelle e raccolti in automatico ogni 5 minuti.
 Usare come base lo stile retro di WarHammer 40k.
 
+**Update**: Mostra in una pagina tutti i dati visibili dall'API FiveM.
+
 ## User Choices
 - Accesso pubblico senza autenticazione
 - Visualizzare anche: players online, max players, ping, game type
@@ -27,7 +29,7 @@ Usare come base lo stile retro di WarHammer 40k.
   - `server_snapshots` - Historical data points
 
 ### Frontend (React + Recharts)
-- **App.js**: Main dashboard component
+- **App.js**: Main dashboard + Server Detail Modal
 - **Warhammer 40k Theme**: CRT amber terminal style, scanlines, VT323 font
 
 ### External API
@@ -41,6 +43,7 @@ Usare come base lo stile retro di WarHammer 40k.
    - GET /api/servers - List all servers
    - DELETE /api/servers/{server_id} - Remove server
    - GET /api/servers/{server_id}/history - Get historical snapshots
+   - GET /api/servers/{server_id}/full - **NEW** Full server data with all API fields
    - POST /api/servers/{server_id}/refresh - Manual refresh single server
    - POST /api/servers/refresh-all - Manual refresh all servers
    - GET /api/system/status - System status
@@ -48,10 +51,18 @@ Usare come base lo stile retro di WarHammer 40k.
 2. **Frontend Features**:
    - Terminal-style header with ASCII art
    - Server add form (command prompt style)
-   - Server table with all columns (Name, Discord, License, XBL, Population, Max, Latency, Protocol, Status, Action)
+   - Server table with columns (Name, Discord, License, XBL, Population, Max, Protocol, Status, Actions)
+   - **NEW** Server Detail Modal with ALL API data:
+     - Basic Information (hostname, gametype, map, locale, server version)
+     - Identifiers (Discord, License, XBL)
+     - Project Information (name, description, tags, premium)
+     - Technical Settings (onesync, game build, pure level, etc.)
+     - Banner Images with preview
+     - Resources list (scripts running)
+     - All Server Variables
+     - Raw API JSON view with copy button
    - Line chart for population trends (Recharts)
    - Auto-refresh countdown (5 minutes)
-   - Delete server functionality
    - Toast notifications
 
 3. **Background Tasks**:
@@ -72,19 +83,17 @@ Usare come base lo stile retro di WarHammer 40k.
 ### P1 (High Priority)
 - Add search/filter for servers by name
 - Export data to CSV
-- Add server connection URL/IP display
+- Add players list view in detail modal
 
 ### P2 (Medium Priority)
 - Dark/light theme toggle
-- More detailed server view modal
 - Player count alerts (notify when population drops/rises)
 
 ### P3 (Low Priority)
 - Multi-language support
 - Keyboard shortcuts
-- Sound effects for notifications
 
 ## Next Tasks
-1. Test with real FiveM server IDs from servers.fivem.net
-2. Add data export functionality
-3. Consider player alerts feature
+1. Test with more real FiveM server IDs from servers.fivem.net
+2. Add players list in detail modal
+3. Consider data export functionality

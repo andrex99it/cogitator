@@ -114,33 +114,98 @@ def extract_identifiers(data: Dict[str, Any]) -> Dict[str, Optional[str]]:
     if "Data" in data:
         server_data = data.get("Data", {})
         
-        # Get owner identifiers if available
-        owner_profile = server_data.get("ownerProfile", {})
-        if owner_profile:
-            identifiers["discord"] = owner_profile.get("discord")
-            identifiers["license_id"] = owner_profile.get("license")
-            identifiers["xbl"] = owner_profile.get("xbl")
-        
-        # Check vars for additional info
+        # ownerProfile is a URL string, not a dict - skip it
+        # Check vars for Discord info
         vars_data = server_data.get("vars", {})
-        if vars_data:
+        if vars_data and isinstance(vars_data, dict):
             # Discord from vars
-            if not identifiers["discord"]:
-                identifiers["discord"] = vars_data.get("Discord") or vars_data.get("discord")
+            identifiers["discord"] = vars_data.get("Discord") or vars_data.get("discord")
             
-            # Try to get identifiers from owner array if available
-            owners = server_data.get("ownerAvatar") or server_data.get("owner")
-            if isinstance(owners, list):
-                for owner in owners:
-                    if isinstance(owner, str):
-                        if owner.startswith("discord:") and not identifiers["discord"]:
-                            identifiers["discord"] = owner.replace("discord:", "")
-                        elif owner.startswith("license:") and not identifiers["license_id"]:
-                            identifiers["license_id"] = owner.replace("license:", "")
-                        elif owner.startswith("xbl:") and not identifiers["xbl"]:
-                            identifiers["xbl"] = owner.replace("xbl:", "")
+        # Try to get identifiers from owner array if available
+        owners = server_data.get("ownerAvatar") or server_data.get("owner")
+        if isinstance(owners, list):
+            for owner in owners:
+                if isinstance(owner, str):
+                    if owner.startswith("discord:") and not identifiers["discord"]:
+                        identifiers["discord"] = owner.replace("discord:", "")
+                    elif owner.startswith("license:") and not identifiers["license_id"]:
+                        identifiers["license_id"] = owner.replace("license:", "")
+                    elif owner.startswith("xbl:") and not identifiers["xbl"]:
+                        identifiers["xbl"] = owner.replace("xbl:", "")
     
     return identifiers
+    
+    return identifiers
+
+def extract_full_server_data(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract ALL available data from FiveM API response"""
+    if "Data" not in data:
+        return {"status": "error", "error": "Invalid response structure"}
+    
+    server_data = data.get("Data", {})
+    vars_data = server_data.get("vars", {})
+    identifiers = extract_identifiers(data)
+    
+    # Clean hostname from color codes (^1, ^2, etc.)
+    import re
+    hostname = server_data.get("hostname", "Unknown")
+    clean_hostname = re.sub(r'\^[0-9]', '', hostname)
+    
+    # Extract all vars as a flat dict
+    all_vars = {}
+    for key, value in vars_data.items():
+        all_vars[key] = value
+    
+    return {
+        "status": "online",
+        "endpoint": data.get("EndPoint", ""),
+        
+        # Basic Info
+        "hostname": hostname,
+        "hostname_clean": clean_hostname,
+        "gametype": server_data.get("gametype", "Unknown"),
+        "mapname": server_data.get("mapname", "Unknown"),
+        
+        # Players
+        "clients": server_data.get("clients", 0),
+        "sv_maxclients": server_data.get("sv_maxclients", 0) or server_data.get("svMaxclients", 0),
+        
+        # Server Info
+        "server_version": server_data.get("server", ""),
+        "enhanced_host_support": server_data.get("enhancedHostSupport", False),
+        
+        # Identifiers
+        "discord": identifiers["discord"] or vars_data.get("Discord", "N/A"),
+        "license_id": identifiers["license_id"] or "N/A",
+        "xbl": identifiers["xbl"] or "N/A",
+        
+        # Project Info from vars
+        "project_name": vars_data.get("sv_projectName", ""),
+        "project_desc": vars_data.get("sv_projectDesc", ""),
+        "locale": vars_data.get("locale", ""),
+        "gamename": vars_data.get("gamename", ""),
+        "tags": vars_data.get("tags", ""),
+        "premium": vars_data.get("premium", ""),
+        
+        # Technical vars
+        "onesync_enabled": vars_data.get("onesync_enabled", "false"),
+        "sv_enforceGameBuild": vars_data.get("sv_enforceGameBuild", ""),
+        "sv_pureLevel": vars_data.get("sv_pureLevel", ""),
+        "sv_scriptHookAllowed": vars_data.get("sv_scriptHookAllowed", "false"),
+        "sv_lan": vars_data.get("sv_lan", "false"),
+        "txAdmin_version": vars_data.get("txAdmin-version", ""),
+        
+        # Banners
+        "banner_connecting": vars_data.get("banner_connecting", ""),
+        "banner_detail": vars_data.get("banner_detail", ""),
+        
+        # Resources (scripts running)
+        "resources": server_data.get("resources", []),
+        "resources_count": len(server_data.get("resources", [])),
+        
+        # All vars for reference
+        "all_vars": all_vars
+    }
 
 async def fetch_server_data(server_id: str) -> Dict[str, Any]:
     """Fetch server data from FiveM API"""
@@ -148,27 +213,26 @@ async def fetch_server_data(server_id: str) -> Dict[str, Any]:
         try:
             url = f"{FIVEM_API_BASE}/{server_id}"
             response = await http_client.get(url, headers={
-                "User-Agent": "FiveM-Monitor/1.0"
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                "Referer": "https://servers.fivem.net/"
             })
             
             if response.status_code == 200:
                 data = response.json()
-                server_data = data.get("Data", {})
-                identifiers = extract_identifiers(data)
+                full_data = extract_full_server_data(data)
                 
-                # Extract variables
-                vars_data = server_data.get("vars", {})
-                
+                # Return simplified version for list view
                 return {
                     "status": "online",
-                    "name": server_data.get("hostname") or server_data.get("name", "Unknown"),
-                    "discord": identifiers["discord"] or vars_data.get("Discord", "N/A"),
-                    "license_id": identifiers["license_id"] or "N/A",
-                    "xbl": identifiers["xbl"] or "N/A",
-                    "players": server_data.get("clients", 0) or 0,
-                    "max_players": server_data.get("sv_maxclients", 0) or server_data.get("maxClients", 0) or 0,
-                    "ping": server_data.get("ping", 0) or 0,
-                    "game_type": server_data.get("gametype") or vars_data.get("gametype", "Unknown")
+                    "name": full_data.get("hostname_clean") or full_data.get("hostname", "Unknown"),
+                    "discord": full_data.get("discord", "N/A"),
+                    "license_id": full_data.get("license_id", "N/A"),
+                    "xbl": full_data.get("xbl", "N/A"),
+                    "players": full_data.get("clients", 0),
+                    "max_players": full_data.get("sv_maxclients", 0),
+                    "ping": 0,  # Not available in this API
+                    "game_type": full_data.get("gametype", "Unknown"),
+                    "full_data": full_data  # Include full data for detail view
                 }
             elif response.status_code == 404:
                 return {"status": "not_found", "error": "Server not found"}
@@ -379,6 +443,41 @@ async def get_server_history(server_id: str, limit: int = 100):
     snapshots.reverse()
     
     return snapshots
+
+@api_router.get("/servers/{server_id}/full")
+async def get_server_full_data(server_id: str):
+    """Get FULL detailed data for a server from FiveM API"""
+    # Fetch fresh data from FiveM API
+    async with httpx.AsyncClient(timeout=15.0) as http_client:
+        try:
+            url = f"{FIVEM_API_BASE}/{server_id}"
+            response = await http_client.get(url, headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                "Referer": "https://servers.fivem.net/"
+            })
+            
+            if response.status_code == 200:
+                raw_data = response.json()
+                full_data = extract_full_server_data(raw_data)
+                
+                return {
+                    "server_id": server_id,
+                    "status": "online",
+                    "extracted_data": full_data,
+                    "raw_api_response": raw_data
+                }
+            elif response.status_code == 404:
+                raise HTTPException(status_code=404, detail="Server not found on FiveM network")
+            else:
+                raise HTTPException(status_code=response.status_code, detail=f"FiveM API error: {response.status_code}")
+                
+        except httpx.TimeoutException:
+            raise HTTPException(status_code=504, detail="Connection to FiveM API timed out")
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Error fetching full data for {server_id}: {str(e)}")
+            raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.post("/servers/{server_id}/refresh")
 async def refresh_server(server_id: str):

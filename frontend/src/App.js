@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import "@/App.css";
 import axios from "axios";
-import { Terminal, Skull, Activity, Wifi, Database, Trash2, RefreshCw, Plus, Users, Server, Clock } from "lucide-react";
+import { 
+  Terminal, Skull, Activity, Wifi, Database, Trash2, RefreshCw, Plus, Users, Server, Clock,
+  Eye, X, Code, Globe, MapPin, Shield, Cpu, Tag, Image, List, ChevronDown, ChevronUp, Copy, Check
+} from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Toaster, toast } from "sonner";
 
@@ -93,7 +96,7 @@ const ServerAddForm = ({ onAddServer, isLoading }) => {
             type="text"
             value={serverId}
             onChange={(e) => setServerId(e.target.value)}
-            placeholder="e.g., bkr5xz, 123.45.67.89:30120"
+            placeholder="e.g., p4dray, 5dg4mr, lpke45"
             className="wh40k-input w-full"
             data-testid="add-server-input"
             disabled={isLoading}
@@ -122,14 +125,317 @@ const ServerAddForm = ({ onAddServer, isLoading }) => {
   );
 };
 
+// Copy Button Component
+const CopyButton = ({ text }) => {
+  const [copied, setCopied] = useState(false);
+  
+  const handleCopy = () => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  
+  return (
+    <button onClick={handleCopy} className="p-1 hover:bg-[#FFB000]/20 transition-colors">
+      {copied ? <Check className="w-3 h-3 text-[#39FF14]" /> : <Copy className="w-3 h-3 text-[#A37000]" />}
+    </button>
+  );
+};
+
+// Server Detail Modal
+const ServerDetailModal = ({ serverId, onClose }) => {
+  const [fullData, setFullData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [showRaw, setShowRaw] = useState(false);
+  const [expandedSections, setExpandedSections] = useState({
+    basic: true,
+    identifiers: true,
+    project: true,
+    technical: true,
+    banners: false,
+    resources: false,
+    allVars: false
+  });
+
+  useEffect(() => {
+    const fetchFullData = async () => {
+      try {
+        setLoading(true);
+        const response = await axios.get(`${API}/servers/${serverId}/full`);
+        setFullData(response.data);
+      } catch (err) {
+        setError(err.response?.data?.detail || "Failed to fetch server data");
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchFullData();
+  }, [serverId]);
+
+  const toggleSection = (section) => {
+    setExpandedSections(prev => ({ ...prev, [section]: !prev[section] }));
+  };
+
+  const SectionHeader = ({ title, icon: Icon, section }) => (
+    <button 
+      onClick={() => toggleSection(section)}
+      className="flex items-center justify-between w-full py-2 border-b border-[rgba(255,176,0,0.3)]"
+    >
+      <div className="flex items-center gap-2">
+        <Icon className="w-4 h-4 text-[#FFB000]" />
+        <span className="text-sm font-terminal text-glow uppercase">{title}</span>
+      </div>
+      {expandedSections[section] ? 
+        <ChevronUp className="w-4 h-4 text-[#A37000]" /> : 
+        <ChevronDown className="w-4 h-4 text-[#A37000]" />
+      }
+    </button>
+  );
+
+  const DataRow = ({ label, value, copyable = false }) => (
+    <div className="flex justify-between items-start py-1 border-b border-[rgba(255,176,0,0.1)]">
+      <span className="text-xs text-[#A37000] uppercase tracking-wider">{label}</span>
+      <div className="flex items-center gap-1 max-w-[60%]">
+        <span className="text-xs text-[#FFB000] text-right break-all">{value || "N/A"}</span>
+        {copyable && value && <CopyButton text={value} />}
+      </div>
+    </div>
+  );
+
+  if (loading) {
+    return (
+      <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center">
+        <div className="wh40k-card w-full max-w-md text-center">
+          <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" />
+          <p className="mt-4 text-[#A37000]">ACCESSING COGITATOR DATABASE...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+        <div className="wh40k-card w-full max-w-md">
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="text-lg font-terminal text-[#D32F2F]">UPLINK ERROR</h3>
+            <button onClick={onClose} className="p-1 hover:bg-[#D32F2F]/20">
+              <X className="w-5 h-5 text-[#D32F2F]" />
+            </button>
+          </div>
+          <p className="text-[#A37000]">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const data = fullData?.extracted_data || {};
+  const rawData = fullData?.raw_api_response || {};
+
+  return (
+    <div className="fixed inset-0 bg-black/90 z-50 overflow-y-auto">
+      <div className="min-h-screen p-4 sm:p-8">
+        <div className="max-w-4xl mx-auto">
+          {/* Header */}
+          <div className="wh40k-card mb-4">
+            <div className="flex justify-between items-start">
+              <div>
+                <h2 className="text-2xl font-terminal text-glow uppercase">
+                  {data.hostname_clean || data.hostname || serverId}
+                </h2>
+                <p className="text-xs text-[#A37000] mt-1">SERVER ID: {serverId}</p>
+              </div>
+              <button onClick={onClose} className="wh40k-button p-2" data-testid="close-detail-modal">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            
+            {/* Quick Stats */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4">
+              <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
+                <Users className="w-6 h-6 mx-auto text-[#39FF14]" />
+                <div className="text-2xl font-terminal text-[#39FF14] mt-1">{data.clients || 0}</div>
+                <div className="text-xs text-[#A37000]">ONLINE</div>
+              </div>
+              <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
+                <Users className="w-6 h-6 mx-auto text-[#FFB000]" />
+                <div className="text-2xl font-terminal text-[#FFB000] mt-1">{data.sv_maxclients || 0}</div>
+                <div className="text-xs text-[#A37000]">MAX</div>
+              </div>
+              <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
+                <Cpu className="w-6 h-6 mx-auto text-[#FFB000]" />
+                <div className="text-2xl font-terminal text-[#FFB000] mt-1">{data.resources_count || 0}</div>
+                <div className="text-xs text-[#A37000]">RESOURCES</div>
+              </div>
+              <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
+                <Shield className="w-6 h-6 mx-auto text-[#FFB000]" />
+                <div className="text-lg font-terminal text-[#FFB000] mt-1">{data.onesync_enabled === "true" ? "ON" : "OFF"}</div>
+                <div className="text-xs text-[#A37000]">ONESYNC</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Toggle Raw/Formatted View */}
+          <div className="flex gap-2 mb-4">
+            <button 
+              onClick={() => setShowRaw(false)}
+              className={`wh40k-button flex-1 ${!showRaw ? 'bg-[#FFB000] text-[#050505]' : ''}`}
+            >
+              <Eye className="w-4 h-4 inline mr-2" />
+              FORMATTED VIEW
+            </button>
+            <button 
+              onClick={() => setShowRaw(true)}
+              className={`wh40k-button flex-1 ${showRaw ? 'bg-[#FFB000] text-[#050505]' : ''}`}
+            >
+              <Code className="w-4 h-4 inline mr-2" />
+              RAW API DATA
+            </button>
+          </div>
+
+          {showRaw ? (
+            /* Raw JSON View */
+            <div className="wh40k-card">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-terminal text-glow uppercase">RAW API RESPONSE</h3>
+                <CopyButton text={JSON.stringify(rawData, null, 2)} />
+              </div>
+              <pre className="bg-[#050505] p-4 overflow-x-auto text-xs text-[#A37000] font-code max-h-[600px] overflow-y-auto">
+                {JSON.stringify(rawData, null, 2)}
+              </pre>
+            </div>
+          ) : (
+            /* Formatted View */
+            <div className="space-y-4">
+              {/* Basic Info */}
+              <div className="wh40k-card">
+                <SectionHeader title="Basic Information" icon={Server} section="basic" />
+                {expandedSections.basic && (
+                  <div className="pt-2">
+                    <DataRow label="Hostname (Raw)" value={data.hostname} copyable />
+                    <DataRow label="Hostname (Clean)" value={data.hostname_clean} copyable />
+                    <DataRow label="Endpoint" value={data.endpoint} copyable />
+                    <DataRow label="Game Type" value={data.gametype} />
+                    <DataRow label="Map Name" value={data.mapname} />
+                    <DataRow label="Game" value={data.gamename} />
+                    <DataRow label="Locale" value={data.locale} />
+                    <DataRow label="Server Version" value={data.server_version} />
+                  </div>
+                )}
+              </div>
+
+              {/* Identifiers */}
+              <div className="wh40k-card">
+                <SectionHeader title="Identifiers" icon={Shield} section="identifiers" />
+                {expandedSections.identifiers && (
+                  <div className="pt-2">
+                    <DataRow label="Discord" value={data.discord} copyable />
+                    <DataRow label="License" value={data.license_id} copyable />
+                    <DataRow label="XBL" value={data.xbl} copyable />
+                  </div>
+                )}
+              </div>
+
+              {/* Project Info */}
+              <div className="wh40k-card">
+                <SectionHeader title="Project Information" icon={Globe} section="project" />
+                {expandedSections.project && (
+                  <div className="pt-2">
+                    <DataRow label="Project Name" value={data.project_name} />
+                    <DataRow label="Description" value={data.project_desc} />
+                    <DataRow label="Tags" value={data.tags} />
+                    <DataRow label="Premium" value={data.premium} />
+                  </div>
+                )}
+              </div>
+
+              {/* Technical Settings */}
+              <div className="wh40k-card">
+                <SectionHeader title="Technical Settings" icon={Cpu} section="technical" />
+                {expandedSections.technical && (
+                  <div className="pt-2">
+                    <DataRow label="OneSync Enabled" value={data.onesync_enabled} />
+                    <DataRow label="Game Build" value={data.sv_enforceGameBuild} />
+                    <DataRow label="Pure Level" value={data.sv_pureLevel} />
+                    <DataRow label="Script Hook Allowed" value={data.sv_scriptHookAllowed} />
+                    <DataRow label="LAN Mode" value={data.sv_lan} />
+                    <DataRow label="Enhanced Host Support" value={data.enhanced_host_support?.toString()} />
+                    <DataRow label="txAdmin Version" value={data.txAdmin_version} />
+                  </div>
+                )}
+              </div>
+
+              {/* Banners */}
+              <div className="wh40k-card">
+                <SectionHeader title="Banner Images" icon={Image} section="banners" />
+                {expandedSections.banners && (
+                  <div className="pt-2 space-y-4">
+                    <DataRow label="Banner Connecting" value={data.banner_connecting} copyable />
+                    <DataRow label="Banner Detail" value={data.banner_detail} copyable />
+                    {data.banner_detail && (
+                      <div className="mt-2">
+                        <p className="text-xs text-[#A37000] mb-2">PREVIEW:</p>
+                        <img 
+                          src={data.banner_detail} 
+                          alt="Server Banner" 
+                          className="max-w-full h-auto border border-[rgba(255,176,0,0.3)]"
+                          onError={(e) => e.target.style.display = 'none'}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Resources */}
+              <div className="wh40k-card">
+                <SectionHeader title={`Resources (${data.resources_count || 0})`} icon={List} section="resources" />
+                {expandedSections.resources && (
+                  <div className="pt-2">
+                    <div className="max-h-[300px] overflow-y-auto">
+                      <div className="flex flex-wrap gap-1">
+                        {(data.resources || []).map((resource, idx) => (
+                          <span 
+                            key={idx} 
+                            className="text-xs bg-[#050505] border border-[rgba(255,176,0,0.3)] px-2 py-1 text-[#A37000]"
+                          >
+                            {resource}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* All Vars */}
+              <div className="wh40k-card">
+                <SectionHeader title="All Server Variables" icon={Tag} section="allVars" />
+                {expandedSections.allVars && (
+                  <div className="pt-2 max-h-[400px] overflow-y-auto">
+                    {Object.entries(data.all_vars || {}).map(([key, value]) => (
+                      <DataRow key={key} label={key} value={String(value)} copyable />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // Server Table
-const ServerTable = ({ servers, onDelete, onRefresh, onSelectServer, selectedServerId, isRefreshing }) => {
+const ServerTable = ({ servers, onDelete, onRefresh, onSelectServer, onViewDetails, selectedServerId, isRefreshing }) => {
   if (servers.length === 0) {
     return (
       <div className="empty-state">
         <Database className="w-12 h-12 mx-auto mb-4 text-[#4A3300]" />
         <p className="text-[#A37000] uppercase tracking-wider">NO SERVERS IN COGITATOR DATABASE</p>
-        <p className="text-sm text-[#4A3300] mt-2">Add a server ID to begin monitoring</p>
+        <p className="text-sm text-[#4A3300] mt-2">Add a server ID to begin monitoring (e.g., p4dray, 5dg4mr)</p>
       </div>
     );
   }
@@ -161,10 +467,9 @@ const ServerTable = ({ servers, onDelete, onRefresh, onSelectServer, selectedSer
               <th>XBL</th>
               <th>POPULATION</th>
               <th>MAX</th>
-              <th>LATENCY</th>
               <th>PROTOCOL</th>
               <th>STATUS</th>
-              <th>ACTION</th>
+              <th>ACTIONS</th>
             </tr>
           </thead>
           <tbody>
@@ -194,12 +499,6 @@ const ServerTable = ({ servers, onDelete, onRefresh, onSelectServer, selectedSer
                   </div>
                 </td>
                 <td className="text-[#A37000]">{server.max_players || 0}</td>
-                <td className={server.ping < 100 ? 'status-online' : server.ping < 200 ? 'status-warning' : 'status-offline'}>
-                  <div className="flex items-center gap-1">
-                    <Wifi className="w-3 h-3" />
-                    {server.ping || 0}ms
-                  </div>
-                </td>
                 <td className="text-[#A37000] max-w-[100px] truncate" title={server.game_type}>
                   {server.game_type || 'N/A'}
                 </td>
@@ -212,14 +511,24 @@ const ServerTable = ({ servers, onDelete, onRefresh, onSelectServer, selectedSer
                   </span>
                 </td>
                 <td>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); onDelete(server.server_id); }}
-                    className="wh40k-button-danger p-1"
-                    title="Remove from monitoring"
-                    data-testid={`remove-server-btn-${server.server_id}`}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex gap-1">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onViewDetails(server.server_id); }}
+                      className="wh40k-button p-1"
+                      title="View full details"
+                      data-testid={`view-details-btn-${server.server_id}`}
+                    >
+                      <Eye className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onDelete(server.server_id); }}
+                      className="wh40k-button-danger p-1"
+                      title="Remove from monitoring"
+                      data-testid={`remove-server-btn-${server.server_id}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -302,14 +611,6 @@ const HistoryChart = ({ serverId, history }) => {
               activeDot={{ fill: '#FFB000', strokeWidth: 0, r: 5 }}
               name="Players"
             />
-            <Line 
-              type="monotone" 
-              dataKey="ping" 
-              stroke="#39FF14" 
-              strokeWidth={1}
-              dot={false}
-              name="Ping"
-            />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -317,10 +618,6 @@ const HistoryChart = ({ serverId, history }) => {
         <div className="flex items-center gap-2">
           <div className="w-3 h-0.5 bg-[#FFB000]"></div>
           <span className="text-[#A37000]">PLAYERS</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-3 h-0.5 bg-[#39FF14]"></div>
-          <span className="text-[#A37000]">PING (ms)</span>
         </div>
       </div>
     </div>
@@ -360,6 +657,7 @@ function App() {
   const [servers, setServers] = useState([]);
   const [systemStatus, setSystemStatus] = useState(null);
   const [selectedServerId, setSelectedServerId] = useState(null);
+  const [detailServerId, setDetailServerId] = useState(null);
   const [history, setHistory] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -453,6 +751,11 @@ function App() {
     setSelectedServerId(serverId);
   };
 
+  // View server details
+  const handleViewDetails = (serverId) => {
+    setDetailServerId(serverId);
+  };
+
   // Initial load
   useEffect(() => {
     fetchServers();
@@ -496,6 +799,14 @@ function App() {
           },
         }}
       />
+
+      {/* Detail Modal */}
+      {detailServerId && (
+        <ServerDetailModal 
+          serverId={detailServerId} 
+          onClose={() => setDetailServerId(null)} 
+        />
+      )}
       
       {/* Header */}
       <Header systemStatus={systemStatus} lastRefresh={lastRefresh} />
@@ -516,6 +827,7 @@ function App() {
           onDelete={handleDeleteServer}
           onRefresh={handleRefreshAll}
           onSelectServer={handleSelectServer}
+          onViewDetails={handleViewDetails}
           selectedServerId={selectedServerId}
           isRefreshing={isRefreshing}
         />
