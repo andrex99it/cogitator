@@ -1,16 +1,326 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, createContext, useContext } from "react";
 import "@/App.css";
 import axios from "axios";
 import { 
-  Terminal, Skull, Activity, Wifi, Database, Trash2, RefreshCw, Plus, Users, Server, Clock,
-  Eye, X, Code, Globe, MapPin, Shield, Cpu, Tag, Image, List, ChevronDown, ChevronUp, Copy, Check,
-  UserCircle, Hash, Signal, Search, Gamepad2, Key, Monitor, Fingerprint
+  Terminal, Skull, Activity, Database, Trash2, RefreshCw, Plus, Users, Server, Clock,
+  Eye, X, Code, Globe, Shield, Cpu, Tag, Image, List, ChevronDown, ChevronUp, Copy, Check,
+  UserCircle, Hash, Signal, Search, Gamepad2, Key, Monitor, Fingerprint, LogIn, LogOut, User, Mail, Lock
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Toaster, toast } from "sonner";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
+
+// Configure axios to send cookies
+axios.defaults.withCredentials = true;
+
+// Format API error detail
+function formatApiErrorDetail(detail) {
+  if (detail == null) return "Something went wrong. Please try again.";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail))
+    return detail.map((e) => (e && typeof e.msg === "string" ? e.msg : JSON.stringify(e))).filter(Boolean).join(" ");
+  if (detail && typeof detail.msg === "string") return detail.msg;
+  return String(detail);
+}
+
+// Auth Context
+const AuthContext = createContext(null);
+
+export const useAuth = () => useContext(AuthContext);
+
+const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const checkAuth = useCallback(async () => {
+    // CRITICAL: If returning from OAuth callback, skip the /me check
+    if (window.location.hash?.includes('session_id=')) {
+      setLoading(false);
+      return;
+    }
+    
+    try {
+      const response = await axios.get(`${API}/auth/me`);
+      setUser(response.data);
+    } catch (error) {
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAuth();
+  }, [checkAuth]);
+
+  const login = async (email, password) => {
+    const response = await axios.post(`${API}/auth/login`, { email, password });
+    setUser(response.data);
+    return response.data;
+  };
+
+  const register = async (email, password, name) => {
+    const response = await axios.post(`${API}/auth/register`, { email, password, name });
+    setUser(response.data);
+    return response.data;
+  };
+
+  const logout = async () => {
+    await axios.post(`${API}/auth/logout`);
+    setUser(null);
+  };
+
+  const googleLogin = () => {
+    // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+    const redirectUrl = window.location.origin + '/auth/callback';
+    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+  };
+
+  const handleGoogleCallback = async (sessionId) => {
+    const response = await axios.post(`${API}/auth/google/callback`, { session_id: sessionId });
+    setUser(response.data);
+    return response.data;
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, loading, login, register, logout, googleLogin, handleGoogleCallback, checkAuth }}>
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+// Auth Callback Component
+const AuthCallback = () => {
+  const { handleGoogleCallback } = useAuth();
+  const [processing, setProcessing] = useState(true);
+
+  useEffect(() => {
+    const processCallback = async () => {
+      const hash = window.location.hash;
+      const sessionIdMatch = hash.match(/session_id=([^&]+)/);
+      
+      if (sessionIdMatch) {
+        try {
+          await handleGoogleCallback(sessionIdMatch[1]);
+          window.location.href = '/';
+        } catch (error) {
+          console.error('Google auth error:', error);
+          toast.error('Authentication failed');
+          window.location.href = '/login';
+        }
+      } else {
+        window.location.href = '/login';
+      }
+    };
+
+    processCallback();
+  }, [handleGoogleCallback]);
+
+  return (
+    <div className="min-h-screen bg-[#050505] flex items-center justify-center">
+      <div className="wh40k-card text-center">
+        <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" />
+        <p className="mt-4 text-[#A37000]">PROCESSING AUTHENTICATION...</p>
+      </div>
+    </div>
+  );
+};
+
+// Login Page Component
+const LoginPage = () => {
+  const { login, register, googleLogin } = useAuth();
+  const [isLogin, setIsLogin] = useState(true);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+
+    try {
+      if (isLogin) {
+        await login(email, password);
+      } else {
+        if (!name.trim()) {
+          setError("Name is required");
+          setLoading(false);
+          return;
+        }
+        await register(email, password, name);
+      }
+      toast.success(isLogin ? "Login successful!" : "Registration successful!");
+    } catch (err) {
+      setError(formatApiErrorDetail(err.response?.data?.detail) || err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#050505] flex items-center justify-center p-4">
+      <div className="scanlines-overlay"></div>
+      
+      <div className="w-full max-w-md">
+        {/* Header */}
+        <div className="text-center mb-8">
+          <Skull className="w-16 h-16 mx-auto text-[#FFB000] mb-4" />
+          <h1 className="text-3xl font-terminal text-glow-strong uppercase">COGITATOR TERMINAL</h1>
+          <p className="text-sm text-[#A37000] tracking-[0.2em] mt-2">FIVEM UPLINK AUTHENTICATION</p>
+        </div>
+
+        {/* Login Card */}
+        <div className="wh40k-card">
+          <div className="flex mb-6">
+            <button
+              onClick={() => setIsLogin(true)}
+              className={`flex-1 py-2 text-center font-terminal uppercase tracking-wider ${
+                isLogin ? 'bg-[#FFB000] text-[#050505]' : 'text-[#A37000]'
+              }`}
+            >
+              LOGIN
+            </button>
+            <button
+              onClick={() => setIsLogin(false)}
+              className={`flex-1 py-2 text-center font-terminal uppercase tracking-wider ${
+                !isLogin ? 'bg-[#FFB000] text-[#050505]' : 'text-[#A37000]'
+              }`}
+            >
+              REGISTER
+            </button>
+          </div>
+
+          {error && (
+            <div className="mb-4 p-3 bg-[#D32F2F]/20 border border-[#D32F2F] text-[#D32F2F] text-sm">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {!isLogin && (
+              <div>
+                <label className="form-label block mb-1">
+                  <User className="w-4 h-4 inline mr-2" />
+                  NAME
+                </label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Enter your name"
+                  className="wh40k-input w-full"
+                  data-testid="register-name-input"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="form-label block mb-1">
+                <Mail className="w-4 h-4 inline mr-2" />
+                EMAIL
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Enter your email"
+                className="wh40k-input w-full"
+                required
+                data-testid="email-input"
+              />
+            </div>
+
+            <div>
+              <label className="form-label block mb-1">
+                <Lock className="w-4 h-4 inline mr-2" />
+                PASSWORD
+              </label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                className="wh40k-input w-full"
+                required
+                data-testid="password-input"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="wh40k-button w-full py-3 flex items-center justify-center gap-2"
+              data-testid="submit-btn"
+            >
+              {loading ? (
+                <>
+                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  PROCESSING...
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-5 h-5" />
+                  {isLogin ? 'ACCESS TERMINAL' : 'CREATE ACCOUNT'}
+                </>
+              )}
+            </button>
+          </form>
+
+          <div className="mt-6">
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-[rgba(255,176,0,0.3)]"></div>
+              </div>
+              <div className="relative flex justify-center text-xs">
+                <span className="bg-[#0A0A0A] px-4 text-[#A37000]">OR</span>
+              </div>
+            </div>
+
+            <button
+              onClick={googleLogin}
+              className="wh40k-button w-full py-3 mt-4 flex items-center justify-center gap-2"
+              data-testid="google-login-btn"
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24">
+                <path fill="#FFB000" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                <path fill="#FFB000" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                <path fill="#FFB000" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                <path fill="#FFB000" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+              </svg>
+              SIGN IN WITH GOOGLE
+            </button>
+          </div>
+        </div>
+
+        <p className="text-center text-xs text-[#4A3300] mt-6">
+          "THOUGHT FOR THE DAY: AN OPEN MIND IS LIKE A FORTRESS WITH ITS GATES UNBARRED AND UNGUARDED"
+        </p>
+      </div>
+    </div>
+  );
+};
+
+// Copy Button Component
+const CopyButton = ({ text }) => {
+  const [copied, setCopied] = useState(false);
+  
+  const handleCopy = () => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  
+  return (
+    <button onClick={handleCopy} className="p-1 hover:bg-[#FFB000]/20 transition-colors">
+      {copied ? <Check className="w-3 h-3 text-[#39FF14]" /> : <Copy className="w-3 h-3 text-[#A37000]" />}
+    </button>
+  );
+};
 
 // ASCII Art Logo
 const AsciiLogo = () => (
@@ -25,7 +335,7 @@ const AsciiLogo = () => (
 );
 
 // Header Component
-const Header = ({ systemStatus, lastRefresh, onOpenSearch }) => {
+const Header = ({ systemStatus, lastRefresh, onOpenSearch, user, onLogout }) => {
   const [time, setTime] = useState(new Date());
 
   useEffect(() => {
@@ -59,8 +369,23 @@ const Header = ({ systemStatus, lastRefresh, onOpenSearch }) => {
                 <Search className="w-4 h-4" />
                 CERCA PLAYER
               </button>
+              <button
+                onClick={onLogout}
+                className="wh40k-button-danger flex items-center gap-2 text-xs"
+                data-testid="logout-btn"
+              >
+                <LogOut className="w-4 h-4" />
+                LOGOUT
+              </button>
             </div>
             <div className="flex items-center gap-2 text-xs text-[#A37000] mt-2">
+              <UserCircle className="w-4 h-4" />
+              <span>{user?.name || user?.email}</span>
+              {user?.role === 'admin' && (
+                <span className="bg-[#FFB000] text-[#050505] px-1 text-[10px] uppercase">ADMIN</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-[#A37000]">
               <Terminal className="w-4 h-4" />
               <span className="font-code">{time.toLocaleTimeString()}</span>
             </div>
@@ -131,29 +456,13 @@ const ServerAddForm = ({ onAddServer, isLoading }) => {
   );
 };
 
-// Copy Button Component
-const CopyButton = ({ text }) => {
-  const [copied, setCopied] = useState(false);
-  
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-  
-  return (
-    <button onClick={handleCopy} className="p-1 hover:bg-[#FFB000]/20 transition-colors">
-      {copied ? <Check className="w-3 h-3 text-[#39FF14]" /> : <Copy className="w-3 h-3 text-[#A37000]" />}
-    </button>
-  );
-};
-
-// Player Search Modal (NEW)
+// Player Search Modal
 const PlayerSearchModal = ({ onClose }) => {
   const [searchParams, setSearchParams] = useState({
     discord: "",
     xbox: "",
     steam: "",
+    steam_name: "",
     license: "",
     fivem: "",
     hwid: ""
@@ -162,7 +471,6 @@ const PlayerSearchModal = ({ onClose }) => {
   const [results, setResults] = useState(null);
 
   const handleSearch = async () => {
-    // Check if at least one field is filled
     const hasQuery = Object.values(searchParams).some(v => v.trim() !== "");
     if (!hasQuery) {
       toast.error("Inserisci almeno un identificatore da cercare");
@@ -194,6 +502,7 @@ const PlayerSearchModal = ({ onClose }) => {
       discord: "",
       xbox: "",
       steam: "",
+      steam_name: "",
       license: "",
       fivem: "",
       hwid: ""
@@ -219,7 +528,6 @@ const PlayerSearchModal = ({ onClose }) => {
     <div className="fixed inset-0 bg-black/95 z-50 overflow-y-auto">
       <div className="min-h-screen p-4 sm:p-8">
         <div className="max-w-4xl mx-auto">
-          {/* Header */}
           <div className="wh40k-card mb-6">
             <div className="flex justify-between items-center">
               <div className="flex items-center gap-3">
@@ -235,7 +543,6 @@ const PlayerSearchModal = ({ onClose }) => {
             </div>
           </div>
 
-          {/* Search Form */}
           <div className="wh40k-card mb-6">
             <h3 className="text-lg font-terminal text-glow uppercase mb-4 flex items-center gap-2">
               <Fingerprint className="w-5 h-5" />
@@ -243,42 +550,13 @@ const PlayerSearchModal = ({ onClose }) => {
             </h3>
             
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <SearchField 
-                icon={Hash} 
-                label="Discord" 
-                field="discord" 
-                placeholder="Inserisci l'ID Discord" 
-              />
-              <SearchField 
-                icon={Gamepad2} 
-                label="Xbox" 
-                field="xbox" 
-                placeholder="Inserisci il valore Xbox/Live" 
-              />
-              <SearchField 
-                icon={Monitor} 
-                label="Steam" 
-                field="steam" 
-                placeholder="Inserisci lo Steam Hex" 
-              />
-              <SearchField 
-                icon={Key} 
-                label="License" 
-                field="license" 
-                placeholder="Inserisci la License" 
-              />
-              <SearchField 
-                icon={UserCircle} 
-                label="FiveM" 
-                field="fivem" 
-                placeholder="Inserisci l'ID FiveM" 
-              />
-              <SearchField 
-                icon={Cpu} 
-                label="HWID" 
-                field="hwid" 
-                placeholder="Inserisci l'HWID" 
-              />
+              <SearchField icon={Hash} field="discord" placeholder="Inserisci l'ID Discord" />
+              <SearchField icon={Gamepad2} field="xbox" placeholder="Inserisci il valore Xbox/Live" />
+              <SearchField icon={Monitor} field="steam" placeholder="Inserisci lo Steam Hex" />
+              <SearchField icon={User} field="steam_name" placeholder="Inserisci lo Steam Name" />
+              <SearchField icon={Key} field="license" placeholder="Inserisci la License" />
+              <SearchField icon={UserCircle} field="fivem" placeholder="Inserisci l'ID FiveM" />
+              <SearchField icon={Cpu} field="hwid" placeholder="Inserisci l'HWID" />
             </div>
 
             <div className="flex gap-4 mt-6">
@@ -311,7 +589,6 @@ const PlayerSearchModal = ({ onClose }) => {
             </div>
           </div>
 
-          {/* Results */}
           {results && (
             <div className="wh40k-card">
               <div className="flex items-center justify-between mb-4">
@@ -320,8 +597,8 @@ const PlayerSearchModal = ({ onClose }) => {
                   RISULTATI RICERCA
                 </h3>
                 <div className="flex gap-4 text-xs text-[#A37000]">
-                  <span>Server Scansionati: <span className="text-[#FFB000]">{results.total_servers_scanned}</span></span>
-                  <span>Con Identifiers: <span className="text-[#FFB000]">{results.servers_with_identifiers}</span></span>
+                  <span>Server: <span className="text-[#FFB000]">{results.total_servers_scanned}</span></span>
+                  <span>Con IDs: <span className="text-[#FFB000]">{results.servers_with_identifiers}</span></span>
                   <span>Trovati: <span className="text-[#39FF14]">{results.total_matches}</span></span>
                 </div>
               </div>
@@ -330,9 +607,6 @@ const PlayerSearchModal = ({ onClose }) => {
                 <div className="empty-state py-8">
                   <Search className="w-12 h-12 mx-auto mb-4 text-[#4A3300]" />
                   <p className="text-[#A37000]">NESSUN RISULTATO TROVATO</p>
-                  <p className="text-xs text-[#4A3300] mt-2">
-                    Il giocatore potrebbe non essere online o il server potrebbe avere gli identificatori nascosti
-                  </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -347,13 +621,13 @@ const PlayerSearchModal = ({ onClose }) => {
                         <th>DISCORD</th>
                         <th>STEAM</th>
                         <th>LICENSE</th>
-                        <th>XBL/LIVE</th>
+                        <th>XBL</th>
                         <th>FIVEM</th>
                       </tr>
                     </thead>
                     <tbody>
                       {results.results.map((result, idx) => (
-                        <tr key={idx} data-testid={`search-result-row-${idx}`}>
+                        <tr key={idx}>
                           <td className="max-w-[150px]">
                             <div className="truncate text-[#FFB000]" title={result.server_name}>
                               {result.server_name}
@@ -362,27 +636,20 @@ const PlayerSearchModal = ({ onClose }) => {
                           </td>
                           <td className="text-glow font-terminal">{result.player_name}</td>
                           <td className="text-[#A37000] font-code">{result.player_id}</td>
-                          <td className={
-                            result.ping < 80 ? 'status-online' : 
-                            result.ping < 150 ? 'status-warning' : 'status-offline'
-                          }>
+                          <td className={result.ping < 80 ? 'status-online' : result.ping < 150 ? 'status-warning' : 'status-offline'}>
                             {result.ping}ms
                           </td>
                           <td>
                             <div className="flex flex-wrap gap-1">
                               {result.matched_fields.map((field, i) => (
-                                <span key={i} className="bg-[#39FF14]/20 text-[#39FF14] text-xs px-1">
-                                  {field}
-                                </span>
+                                <span key={i} className="bg-[#39FF14]/20 text-[#39FF14] text-xs px-1">{field}</span>
                               ))}
                             </div>
                           </td>
                           <td className="text-xs font-code">
                             {result.identifiers.discord ? (
                               <div className="flex items-center gap-1">
-                                <span className="truncate max-w-[80px]" title={result.identifiers.discord}>
-                                  {result.identifiers.discord}
-                                </span>
+                                <span className="truncate max-w-[80px]">{result.identifiers.discord}</span>
                                 <CopyButton text={result.identifiers.discord} />
                               </div>
                             ) : <span className="text-[#4A3300]">-</span>}
@@ -390,9 +657,7 @@ const PlayerSearchModal = ({ onClose }) => {
                           <td className="text-xs font-code">
                             {result.identifiers.steam ? (
                               <div className="flex items-center gap-1">
-                                <span className="truncate max-w-[80px]" title={result.identifiers.steam}>
-                                  {result.identifiers.steam}
-                                </span>
+                                <span className="truncate max-w-[80px]">{result.identifiers.steam}</span>
                                 <CopyButton text={result.identifiers.steam} />
                               </div>
                             ) : <span className="text-[#4A3300]">-</span>}
@@ -400,9 +665,7 @@ const PlayerSearchModal = ({ onClose }) => {
                           <td className="text-xs font-code">
                             {(result.identifiers.license || result.identifiers.license2) ? (
                               <div className="flex items-center gap-1">
-                                <span className="truncate max-w-[80px]" title={result.identifiers.license || result.identifiers.license2}>
-                                  {result.identifiers.license || result.identifiers.license2}
-                                </span>
+                                <span className="truncate max-w-[80px]">{result.identifiers.license || result.identifiers.license2}</span>
                                 <CopyButton text={result.identifiers.license || result.identifiers.license2} />
                               </div>
                             ) : <span className="text-[#4A3300]">-</span>}
@@ -410,9 +673,7 @@ const PlayerSearchModal = ({ onClose }) => {
                           <td className="text-xs font-code">
                             {(result.identifiers.xbl || result.identifiers.live) ? (
                               <div className="flex items-center gap-1">
-                                <span className="truncate max-w-[80px]" title={result.identifiers.xbl || result.identifiers.live}>
-                                  {result.identifiers.xbl || result.identifiers.live}
-                                </span>
+                                <span className="truncate max-w-[80px]">{result.identifiers.xbl || result.identifiers.live}</span>
                                 <CopyButton text={result.identifiers.xbl || result.identifiers.live} />
                               </div>
                             ) : <span className="text-[#4A3300]">-</span>}
@@ -420,9 +681,7 @@ const PlayerSearchModal = ({ onClose }) => {
                           <td className="text-xs font-code">
                             {result.identifiers.fivem ? (
                               <div className="flex items-center gap-1">
-                                <span className="truncate max-w-[80px]" title={result.identifiers.fivem}>
-                                  {result.identifiers.fivem}
-                                </span>
+                                <span className="truncate max-w-[80px]">{result.identifiers.fivem}</span>
                                 <CopyButton text={result.identifiers.fivem} />
                               </div>
                             ) : <span className="text-[#4A3300]">-</span>}
@@ -431,21 +690,6 @@ const PlayerSearchModal = ({ onClose }) => {
                       ))}
                     </tbody>
                   </table>
-                </div>
-              )}
-
-              {results.servers_with_identifiers === 0 && results.total_servers_scanned > 0 && (
-                <div className="mt-4 p-3 bg-[#050505] border border-[#A37000]">
-                  <div className="flex items-start gap-3">
-                    <Shield className="w-5 h-5 text-[#A37000] flex-shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm text-[#FFB000]">NOTA: IDENTIFICATORI PROTETTI</p>
-                      <p className="text-xs text-[#A37000] mt-1">
-                        Nessuno dei server scansionati espone gli identificatori dei giocatori. 
-                        Questa è una misura di sicurezza standard su FiveM.
-                      </p>
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
@@ -462,8 +706,6 @@ const PlayersListModal = ({ serverId, onClose }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
-  const [sortBy, setSortBy] = useState("id");
-  const [sortOrder, setSortOrder] = useState("asc");
 
   useEffect(() => {
     const fetchPlayers = async () => {
@@ -480,42 +722,11 @@ const PlayersListModal = ({ serverId, onClose }) => {
     fetchPlayers();
   }, [serverId]);
 
-  const handleSort = (field) => {
-    if (sortBy === field) {
-      setSortOrder(sortOrder === "asc" ? "desc" : "asc");
-    } else {
-      setSortBy(field);
-      setSortOrder("asc");
-    }
-  };
-
-  const filteredAndSortedPlayers = () => {
+  const filteredPlayers = () => {
     if (!playersData?.players) return [];
-    
-    let filtered = playersData.players.filter(player => 
-      player.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      player.discord?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      player.license?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      player.fivem?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      player.steam?.toLowerCase().includes(searchTerm.toLowerCase())
+    return playersData.players.filter(player => 
+      player.name?.toLowerCase().includes(searchTerm.toLowerCase())
     );
-
-    return filtered.sort((a, b) => {
-      let aVal = a[sortBy] || "";
-      let bVal = b[sortBy] || "";
-      
-      if (typeof aVal === "number" && typeof bVal === "number") {
-        return sortOrder === "asc" ? aVal - bVal : bVal - aVal;
-      }
-      
-      aVal = String(aVal).toLowerCase();
-      bVal = String(bVal).toLowerCase();
-      
-      if (sortOrder === "asc") {
-        return aVal.localeCompare(bVal);
-      }
-      return bVal.localeCompare(aVal);
-    });
   };
 
   if (loading) {
@@ -545,18 +756,14 @@ const PlayersListModal = ({ serverId, onClose }) => {
     );
   }
 
-  const players = filteredAndSortedPlayers();
-  const hasIdentifiers = players.some(p => 
-    p.discord || p.license || p.fivem || p.live || p.xbl || p.steam
-  );
+  const players = filteredPlayers();
 
   return (
     <div className="fixed inset-0 bg-black/95 z-50 overflow-y-auto">
       <div className="min-h-screen p-4 sm:p-8">
         <div className="max-w-[1800px] mx-auto">
-          {/* Header */}
           <div className="wh40k-card mb-4">
-            <div className="flex justify-between items-start flex-wrap gap-4">
+            <div className="flex justify-between items-start">
               <div>
                 <div className="flex items-center gap-3">
                   <Users className="w-8 h-8 text-[#FFB000]" />
@@ -564,13 +771,12 @@ const PlayersListModal = ({ serverId, onClose }) => {
                 </div>
                 <p className="text-xs text-[#A37000] mt-1">SERVER: {serverId}</p>
               </div>
-              <button onClick={onClose} className="wh40k-button p-2" data-testid="close-players-modal">
+              <button onClick={onClose} className="wh40k-button p-2">
                 <X className="w-5 h-5" />
               </button>
             </div>
             
-            {/* Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-4">
               <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
                 <Users className="w-6 h-6 mx-auto text-[#39FF14]" />
                 <div className="text-2xl font-terminal text-[#39FF14] mt-1">{playersData?.total_players || 0}</div>
@@ -579,12 +785,7 @@ const PlayersListModal = ({ serverId, onClose }) => {
               <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
                 <Users className="w-6 h-6 mx-auto text-[#FFB000]" />
                 <div className="text-2xl font-terminal text-[#FFB000] mt-1">{playersData?.max_players || 0}</div>
-                <div className="text-xs text-[#A37000]">MAX CAPACITY</div>
-              </div>
-              <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
-                <Shield className="w-6 h-6 mx-auto text-[#FFB000]" />
-                <div className="text-lg font-terminal text-[#FFB000] mt-1">{hasIdentifiers ? "EXPOSED" : "HIDDEN"}</div>
-                <div className="text-xs text-[#A37000]">IDENTIFIERS</div>
+                <div className="text-xs text-[#A37000]">MAX</div>
               </div>
               <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
                 <Hash className="w-6 h-6 mx-auto text-[#FFB000]" />
@@ -593,172 +794,53 @@ const PlayersListModal = ({ serverId, onClose }) => {
               </div>
             </div>
 
-            {/* Search */}
             <div className="mt-4">
-              <label className="form-label mb-1 block">&gt; SEARCH PLAYER DATABASE:</label>
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search by name, discord, license, fivem, steam..."
+                placeholder="Search by name..."
                 className="wh40k-input w-full"
-                data-testid="player-search-input"
               />
             </div>
           </div>
 
-          {/* Info Banner */}
-          {!hasIdentifiers && (
-            <div className="wh40k-card mb-4 border-[#A37000]">
-              <div className="flex items-start gap-3">
-                <Shield className="w-5 h-5 text-[#A37000] flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm text-[#FFB000]">IDENTIFIERS PROTECTED</p>
-                  <p className="text-xs text-[#A37000] mt-1">
-                    This server has player identifiers hidden for privacy. Server owners can enable them with 
-                    <code className="bg-[#050505] px-1 mx-1">sv_exposePlayerIdentifiersInHttpEndpoint true</code> 
-                    in server.cfg
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Players Table */}
           <div className="wh40k-card">
-            <div className="flex items-center gap-2 mb-4">
-              <UserCircle className="w-5 h-5 text-[#FFB000]" />
-              <h3 className="text-lg font-terminal text-glow uppercase">
-                CONNECTED PLAYERS [{players.length}]
-              </h3>
-            </div>
-
-            {players.length === 0 ? (
-              <div className="empty-state py-8">
-                <Users className="w-12 h-12 mx-auto mb-4 text-[#4A3300]" />
-                <p className="text-[#A37000]">
-                  {searchTerm ? "NO PLAYERS MATCH SEARCH CRITERIA" : "NO PLAYERS CONNECTED"}
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="wh40k-table w-full" data-testid="players-table">
-                  <thead>
-                    <tr>
-                      <th 
-                        className="cursor-pointer hover:bg-[#111]"
-                        onClick={() => handleSort("id")}
-                      >
+            <div className="overflow-x-auto">
+              <table className="wh40k-table w-full">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>NAME</th>
+                    <th>PING</th>
+                    <th>DISCORD</th>
+                    <th>LICENSE</th>
+                    <th>FIVEM</th>
+                    <th>STEAM</th>
+                    <th>XBL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {players.map((player, idx) => (
+                    <tr key={idx}>
+                      <td className="text-[#FFB000] font-code">{player.id}</td>
+                      <td className="text-glow">{player.name}</td>
+                      <td className={player.ping < 80 ? 'status-online' : player.ping < 150 ? 'status-warning' : 'status-offline'}>
                         <div className="flex items-center gap-1">
-                          ID {sortBy === "id" && (sortOrder === "asc" ? "▲" : "▼")}
+                          <Signal className="w-3 h-3" />
+                          {player.ping}ms
                         </div>
-                      </th>
-                      <th 
-                        className="cursor-pointer hover:bg-[#111]"
-                        onClick={() => handleSort("name")}
-                      >
-                        <div className="flex items-center gap-1">
-                          NAME {sortBy === "name" && (sortOrder === "asc" ? "▲" : "▼")}
-                        </div>
-                      </th>
-                      <th 
-                        className="cursor-pointer hover:bg-[#111]"
-                        onClick={() => handleSort("ping")}
-                      >
-                        <div className="flex items-center gap-1">
-                          PING {sortBy === "ping" && (sortOrder === "asc" ? "▲" : "▼")}
-                        </div>
-                      </th>
-                      <th>DISCORD</th>
-                      <th>LICENSE</th>
-                      <th>FIVEM</th>
-                      <th>LIVE</th>
-                      <th>XBL</th>
-                      <th>STEAM</th>
+                      </td>
+                      <td className="text-xs font-code">{player.discord || <span className="text-[#4A3300]">-</span>}</td>
+                      <td className="text-xs font-code">{player.license || <span className="text-[#4A3300]">-</span>}</td>
+                      <td className="text-xs font-code">{player.fivem || <span className="text-[#4A3300]">-</span>}</td>
+                      <td className="text-xs font-code">{player.steam || <span className="text-[#4A3300]">-</span>}</td>
+                      <td className="text-xs font-code">{player.xbl || <span className="text-[#4A3300]">-</span>}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {players.map((player, idx) => (
-                      <tr key={idx} data-testid={`player-row-${player.id}`}>
-                        <td className="text-[#FFB000] font-code">{player.id}</td>
-                        <td className="text-glow max-w-[200px] truncate" title={player.name}>
-                          {player.name}
-                        </td>
-                        <td className={
-                          player.ping < 80 ? 'status-online' : 
-                          player.ping < 150 ? 'status-warning' : 'status-offline'
-                        }>
-                          <div className="flex items-center gap-1">
-                            <Signal className="w-3 h-3" />
-                            {player.ping}ms
-                          </div>
-                        </td>
-                        <td className="text-[#A37000] font-code text-xs">
-                          {player.discord ? (
-                            <div className="flex items-center gap-1">
-                              <span className="truncate max-w-[100px]" title={player.discord}>{player.discord}</span>
-                              <CopyButton text={player.discord} />
-                            </div>
-                          ) : (
-                            <span className="text-[#4A3300]">-</span>
-                          )}
-                        </td>
-                        <td className="text-[#A37000] font-code text-xs">
-                          {player.license ? (
-                            <div className="flex items-center gap-1">
-                              <span className="truncate max-w-[100px]" title={player.license}>{player.license}</span>
-                              <CopyButton text={player.license} />
-                            </div>
-                          ) : (
-                            <span className="text-[#4A3300]">-</span>
-                          )}
-                        </td>
-                        <td className="text-[#A37000] font-code text-xs">
-                          {player.fivem ? (
-                            <div className="flex items-center gap-1">
-                              <span className="truncate max-w-[100px]" title={player.fivem}>{player.fivem}</span>
-                              <CopyButton text={player.fivem} />
-                            </div>
-                          ) : (
-                            <span className="text-[#4A3300]">-</span>
-                          )}
-                        </td>
-                        <td className="text-[#A37000] font-code text-xs">
-                          {player.live ? (
-                            <div className="flex items-center gap-1">
-                              <span className="truncate max-w-[100px]" title={player.live}>{player.live}</span>
-                              <CopyButton text={player.live} />
-                            </div>
-                          ) : (
-                            <span className="text-[#4A3300]">-</span>
-                          )}
-                        </td>
-                        <td className="text-[#A37000] font-code text-xs">
-                          {player.xbl ? (
-                            <div className="flex items-center gap-1">
-                              <span className="truncate max-w-[100px]" title={player.xbl}>{player.xbl}</span>
-                              <CopyButton text={player.xbl} />
-                            </div>
-                          ) : (
-                            <span className="text-[#4A3300]">-</span>
-                          )}
-                        </td>
-                        <td className="text-[#A37000] font-code text-xs">
-                          {player.steam ? (
-                            <div className="flex items-center gap-1">
-                              <span className="truncate max-w-[100px]" title={player.steam}>{player.steam}</span>
-                              <CopyButton text={player.steam} />
-                            </div>
-                          ) : (
-                            <span className="text-[#4A3300]">-</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -773,13 +855,7 @@ const ServerDetailModal = ({ serverId, onClose }) => {
   const [error, setError] = useState(null);
   const [showRaw, setShowRaw] = useState(false);
   const [expandedSections, setExpandedSections] = useState({
-    basic: true,
-    identifiers: true,
-    project: true,
-    technical: true,
-    banners: false,
-    resources: false,
-    allVars: false
+    basic: true, identifiers: true, project: true, technical: true, banners: false, resources: false, allVars: false
   });
 
   useEffect(() => {
@@ -797,23 +873,15 @@ const ServerDetailModal = ({ serverId, onClose }) => {
     fetchFullData();
   }, [serverId]);
 
-  const toggleSection = (section) => {
-    setExpandedSections(prev => ({ ...prev, [section]: !prev[section] }));
-  };
+  const toggleSection = (section) => setExpandedSections(prev => ({ ...prev, [section]: !prev[section] }));
 
   const SectionHeader = ({ title, icon: Icon, section }) => (
-    <button 
-      onClick={() => toggleSection(section)}
-      className="flex items-center justify-between w-full py-2 border-b border-[rgba(255,176,0,0.3)]"
-    >
+    <button onClick={() => toggleSection(section)} className="flex items-center justify-between w-full py-2 border-b border-[rgba(255,176,0,0.3)]">
       <div className="flex items-center gap-2">
         <Icon className="w-4 h-4 text-[#FFB000]" />
         <span className="text-sm font-terminal text-glow uppercase">{title}</span>
       </div>
-      {expandedSections[section] ? 
-        <ChevronUp className="w-4 h-4 text-[#A37000]" /> : 
-        <ChevronDown className="w-4 h-4 text-[#A37000]" />
-      }
+      {expandedSections[section] ? <ChevronUp className="w-4 h-4 text-[#A37000]" /> : <ChevronDown className="w-4 h-4 text-[#A37000]" />}
     </button>
   );
 
@@ -827,32 +895,26 @@ const ServerDetailModal = ({ serverId, onClose }) => {
     </div>
   );
 
-  if (loading) {
-    return (
-      <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center">
-        <div className="wh40k-card w-full max-w-md text-center">
-          <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" />
-          <p className="mt-4 text-[#A37000]">ACCESSING COGITATOR DATABASE...</p>
-        </div>
+  if (loading) return (
+    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center">
+      <div className="wh40k-card w-full max-w-md text-center">
+        <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" />
+        <p className="mt-4 text-[#A37000]">ACCESSING COGITATOR DATABASE...</p>
       </div>
-    );
-  }
+    </div>
+  );
 
-  if (error) {
-    return (
-      <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
-        <div className="wh40k-card w-full max-w-md">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-lg font-terminal text-[#D32F2F]">UPLINK ERROR</h3>
-            <button onClick={onClose} className="p-1 hover:bg-[#D32F2F]/20">
-              <X className="w-5 h-5 text-[#D32F2F]" />
-            </button>
-          </div>
-          <p className="text-[#A37000]">{error}</p>
+  if (error) return (
+    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+      <div className="wh40k-card w-full max-w-md">
+        <div className="flex justify-between items-center mb-4">
+          <h3 className="text-lg font-terminal text-[#D32F2F]">UPLINK ERROR</h3>
+          <button onClick={onClose} className="p-1 hover:bg-[#D32F2F]/20"><X className="w-5 h-5 text-[#D32F2F]" /></button>
         </div>
+        <p className="text-[#A37000]">{error}</p>
       </div>
-    );
-  }
+    </div>
+  );
 
   const data = fullData?.extracted_data || {};
   const rawData = fullData?.raw_api_response || {};
@@ -861,21 +923,15 @@ const ServerDetailModal = ({ serverId, onClose }) => {
     <div className="fixed inset-0 bg-black/90 z-50 overflow-y-auto">
       <div className="min-h-screen p-4 sm:p-8">
         <div className="max-w-4xl mx-auto">
-          {/* Header */}
           <div className="wh40k-card mb-4">
             <div className="flex justify-between items-start">
               <div>
-                <h2 className="text-2xl font-terminal text-glow uppercase">
-                  {data.hostname_clean || data.hostname || serverId}
-                </h2>
+                <h2 className="text-2xl font-terminal text-glow uppercase">{data.hostname_clean || data.hostname || serverId}</h2>
                 <p className="text-xs text-[#A37000] mt-1">SERVER ID: {serverId}</p>
               </div>
-              <button onClick={onClose} className="wh40k-button p-2" data-testid="close-detail-modal">
-                <X className="w-5 h-5" />
-              </button>
+              <button onClick={onClose} className="wh40k-button p-2"><X className="w-5 h-5" /></button>
             </div>
             
-            {/* Quick Stats */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4">
               <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]">
                 <Users className="w-6 h-6 mx-auto text-[#39FF14]" />
@@ -900,31 +956,18 @@ const ServerDetailModal = ({ serverId, onClose }) => {
             </div>
           </div>
 
-          {/* Toggle Raw/Formatted View */}
           <div className="flex gap-2 mb-4">
-            <button 
-              onClick={() => setShowRaw(false)}
-              className={`wh40k-button flex-1 ${!showRaw ? 'bg-[#FFB000] text-[#050505]' : ''}`}
-            >
-              <Eye className="w-4 h-4 inline mr-2" />
-              FORMATTED VIEW
+            <button onClick={() => setShowRaw(false)} className={`wh40k-button flex-1 ${!showRaw ? 'bg-[#FFB000] text-[#050505]' : ''}`}>
+              <Eye className="w-4 h-4 inline mr-2" />FORMATTED
             </button>
-            <button 
-              onClick={() => setShowRaw(true)}
-              className={`wh40k-button flex-1 ${showRaw ? 'bg-[#FFB000] text-[#050505]' : ''}`}
-            >
-              <Code className="w-4 h-4 inline mr-2" />
-              RAW API DATA
+            <button onClick={() => setShowRaw(true)} className={`wh40k-button flex-1 ${showRaw ? 'bg-[#FFB000] text-[#050505]' : ''}`}>
+              <Code className="w-4 h-4 inline mr-2" />RAW DATA
             </button>
           </div>
 
           {showRaw ? (
             <div className="wh40k-card">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-terminal text-glow uppercase">RAW API RESPONSE</h3>
-                <CopyButton text={JSON.stringify(rawData, null, 2)} />
-              </div>
-              <pre className="bg-[#050505] p-4 overflow-x-auto text-xs text-[#A37000] font-code max-h-[600px] overflow-y-auto">
+              <pre className="bg-[#050505] p-4 overflow-auto text-xs text-[#A37000] font-code max-h-[600px]">
                 {JSON.stringify(rawData, null, 2)}
               </pre>
             </div>
@@ -934,18 +977,13 @@ const ServerDetailModal = ({ serverId, onClose }) => {
                 <SectionHeader title="Basic Information" icon={Server} section="basic" />
                 {expandedSections.basic && (
                   <div className="pt-2">
-                    <DataRow label="Hostname (Raw)" value={data.hostname} copyable />
-                    <DataRow label="Hostname (Clean)" value={data.hostname_clean} copyable />
+                    <DataRow label="Hostname" value={data.hostname_clean} copyable />
                     <DataRow label="Endpoint" value={data.endpoint} copyable />
                     <DataRow label="Game Type" value={data.gametype} />
-                    <DataRow label="Map Name" value={data.mapname} />
-                    <DataRow label="Game" value={data.gamename} />
-                    <DataRow label="Locale" value={data.locale} />
-                    <DataRow label="Server Version" value={data.server_version} />
+                    <DataRow label="Map" value={data.mapname} />
                   </div>
                 )}
               </div>
-
               <div className="wh40k-card">
                 <SectionHeader title="Identifiers" icon={Shield} section="identifiers" />
                 {expandedSections.identifiers && (
@@ -956,76 +994,49 @@ const ServerDetailModal = ({ serverId, onClose }) => {
                   </div>
                 )}
               </div>
-
               <div className="wh40k-card">
-                <SectionHeader title="Project Information" icon={Globe} section="project" />
+                <SectionHeader title="Project" icon={Globe} section="project" />
                 {expandedSections.project && (
                   <div className="pt-2">
-                    <DataRow label="Project Name" value={data.project_name} />
+                    <DataRow label="Name" value={data.project_name} />
                     <DataRow label="Description" value={data.project_desc} />
                     <DataRow label="Tags" value={data.tags} />
-                    <DataRow label="Premium" value={data.premium} />
                   </div>
                 )}
               </div>
-
               <div className="wh40k-card">
-                <SectionHeader title="Technical Settings" icon={Cpu} section="technical" />
+                <SectionHeader title="Technical" icon={Cpu} section="technical" />
                 {expandedSections.technical && (
                   <div className="pt-2">
-                    <DataRow label="OneSync Enabled" value={data.onesync_enabled} />
+                    <DataRow label="OneSync" value={data.onesync_enabled} />
                     <DataRow label="Game Build" value={data.sv_enforceGameBuild} />
-                    <DataRow label="Pure Level" value={data.sv_pureLevel} />
-                    <DataRow label="Script Hook Allowed" value={data.sv_scriptHookAllowed} />
-                    <DataRow label="LAN Mode" value={data.sv_lan} />
-                    <DataRow label="txAdmin Version" value={data.txAdmin_version} />
+                    <DataRow label="txAdmin" value={data.txAdmin_version} />
                   </div>
                 )}
               </div>
-
               <div className="wh40k-card">
-                <SectionHeader title="Banner Images" icon={Image} section="banners" />
+                <SectionHeader title="Banners" icon={Image} section="banners" />
                 {expandedSections.banners && (
-                  <div className="pt-2 space-y-4">
-                    <DataRow label="Banner Connecting" value={data.banner_connecting} copyable />
-                    <DataRow label="Banner Detail" value={data.banner_detail} copyable />
-                    {data.banner_detail && (
-                      <div className="mt-2">
-                        <p className="text-xs text-[#A37000] mb-2">PREVIEW:</p>
-                        <img 
-                          src={data.banner_detail} 
-                          alt="Server Banner" 
-                          className="max-w-full h-auto border border-[rgba(255,176,0,0.3)]"
-                          onError={(e) => e.target.style.display = 'none'}
-                        />
-                      </div>
-                    )}
+                  <div className="pt-2">
+                    <DataRow label="Banner" value={data.banner_detail} copyable />
+                    {data.banner_detail && <img src={data.banner_detail} alt="Banner" className="mt-2 max-w-full border border-[rgba(255,176,0,0.3)]" onError={(e) => e.target.style.display = 'none'} />}
                   </div>
                 )}
               </div>
-
               <div className="wh40k-card">
                 <SectionHeader title={`Resources (${data.resources_count || 0})`} icon={List} section="resources" />
                 {expandedSections.resources && (
-                  <div className="pt-2">
-                    <div className="max-h-[300px] overflow-y-auto">
-                      <div className="flex flex-wrap gap-1">
-                        {(data.resources || []).map((resource, idx) => (
-                          <span 
-                            key={idx} 
-                            className="text-xs bg-[#050505] border border-[rgba(255,176,0,0.3)] px-2 py-1 text-[#A37000]"
-                          >
-                            {resource}
-                          </span>
-                        ))}
-                      </div>
+                  <div className="pt-2 max-h-[300px] overflow-y-auto">
+                    <div className="flex flex-wrap gap-1">
+                      {(data.resources || []).map((r, i) => (
+                        <span key={i} className="text-xs bg-[#050505] border border-[rgba(255,176,0,0.3)] px-2 py-1 text-[#A37000]">{r}</span>
+                      ))}
                     </div>
                   </div>
                 )}
               </div>
-
               <div className="wh40k-card">
-                <SectionHeader title="All Server Variables" icon={Tag} section="allVars" />
+                <SectionHeader title="All Variables" icon={Tag} section="allVars" />
                 {expandedSections.allVars && (
                   <div className="pt-2 max-h-[400px] overflow-y-auto">
                     {Object.entries(data.all_vars || {}).map(([key, value]) => (
@@ -1049,7 +1060,7 @@ const ServerTable = ({ servers, onDelete, onRefresh, onSelectServer, onViewDetai
       <div className="empty-state">
         <Database className="w-12 h-12 mx-auto mb-4 text-[#4A3300]" />
         <p className="text-[#A37000] uppercase tracking-wider">NO SERVERS IN COGITATOR DATABASE</p>
-        <p className="text-sm text-[#4A3300] mt-2">Add a server ID to begin monitoring (e.g., p4dray, 5dg4mr)</p>
+        <p className="text-sm text-[#4A3300] mt-2">Add a server ID to begin monitoring</p>
       </div>
     );
   }
@@ -1061,93 +1072,52 @@ const ServerTable = ({ servers, onDelete, onRefresh, onSelectServer, onViewDetai
           <Server className="w-5 h-5 text-[#FFB000]" />
           <h3 className="text-lg font-terminal text-glow uppercase">MONITORED SERVERS [{servers.length}]</h3>
         </div>
-        <button
-          onClick={onRefresh}
-          className="wh40k-button flex items-center gap-2 text-xs"
-          disabled={isRefreshing}
-          data-testid="refresh-all-btn"
-        >
+        <button onClick={onRefresh} className="wh40k-button flex items-center gap-2 text-xs" disabled={isRefreshing}>
           <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
           {isRefreshing ? 'UPLINKING...' : 'REFRESH ALL'}
         </button>
       </div>
-      <div className="table-container">
-        <table className="wh40k-table" data-testid="server-table">
+      <div className="overflow-x-auto">
+        <table className="wh40k-table">
           <thead>
             <tr>
-              <th>SYS.NAME</th>
-              <th>COMMS (Discord)</th>
-              <th>AUTH (License)</th>
+              <th>NAME</th>
+              <th>DISCORD</th>
+              <th>LICENSE</th>
               <th>XBL</th>
-              <th>POPULATION</th>
+              <th>PLAYERS</th>
               <th>MAX</th>
-              <th>PROTOCOL</th>
+              <th>TYPE</th>
               <th>STATUS</th>
               <th>ACTIONS</th>
             </tr>
           </thead>
           <tbody>
             {servers.map((server) => (
-              <tr 
-                key={server.id} 
-                className={`cursor-pointer ${selectedServerId === server.server_id ? 'bg-[#111111]' : ''}`}
-                onClick={() => onSelectServer(server.server_id)}
-                data-testid={`server-row-${server.server_id}`}
-              >
-                <td className="text-glow font-terminal max-w-[200px] truncate" title={server.name}>
-                  {server.name || 'N/A'}
-                </td>
-                <td className="text-[#A37000] max-w-[120px] truncate" title={server.discord}>
-                  {server.discord || 'N/A'}
-                </td>
-                <td className="text-[#A37000] font-code text-xs max-w-[100px] truncate" title={server.license_id}>
-                  {server.license_id || 'N/A'}
-                </td>
-                <td className="text-[#A37000] max-w-[100px] truncate" title={server.xbl}>
-                  {server.xbl || 'N/A'}
-                </td>
+              <tr key={server.id} className={`cursor-pointer ${selectedServerId === server.server_id ? 'bg-[#111]' : ''}`} onClick={() => onSelectServer(server.server_id)}>
+                <td className="text-glow font-terminal max-w-[200px] truncate">{server.name || 'N/A'}</td>
+                <td className="text-[#A37000] max-w-[120px] truncate">{server.discord || 'N/A'}</td>
+                <td className="text-[#A37000] font-code text-xs max-w-[100px] truncate">{server.license_id || 'N/A'}</td>
+                <td className="text-[#A37000] max-w-[100px] truncate">{server.xbl || 'N/A'}</td>
                 <td className={server.players > 0 ? 'status-online' : 'text-[#A37000]'}>
-                  <div className="flex items-center gap-1">
-                    <Users className="w-3 h-3" />
-                    {server.players || 0}
-                  </div>
+                  <div className="flex items-center gap-1"><Users className="w-3 h-3" />{server.players || 0}</div>
                 </td>
                 <td className="text-[#A37000]">{server.max_players || 0}</td>
-                <td className="text-[#A37000] max-w-[100px] truncate" title={server.game_type}>
-                  {server.game_type || 'N/A'}
-                </td>
+                <td className="text-[#A37000] max-w-[100px] truncate">{server.game_type || 'N/A'}</td>
                 <td>
-                  <span className={`uppercase text-xs ${
-                    server.status === 'online' ? 'status-online' : 
-                    server.status === 'offline' ? 'status-offline' : 'status-warning'
-                  }`}>
+                  <span className={`uppercase text-xs ${server.status === 'online' ? 'status-online' : server.status === 'offline' ? 'status-offline' : 'status-warning'}`}>
                     {server.status || 'UNKNOWN'}
                   </span>
                 </td>
                 <td>
                   <div className="flex gap-1">
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onViewPlayers(server.server_id); }}
-                      className="wh40k-button p-1"
-                      title="View connected players"
-                      data-testid={`view-players-btn-${server.server_id}`}
-                    >
+                    <button onClick={(e) => { e.stopPropagation(); onViewPlayers(server.server_id); }} className="wh40k-button p-1" title="View players">
                       <Users className="w-4 h-4" />
                     </button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onViewDetails(server.server_id); }}
-                      className="wh40k-button p-1"
-                      title="View full details"
-                      data-testid={`view-details-btn-${server.server_id}`}
-                    >
+                    <button onClick={(e) => { e.stopPropagation(); onViewDetails(server.server_id); }} className="wh40k-button p-1" title="View details">
                       <Eye className="w-4 h-4" />
                     </button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onDelete(server.server_id); }}
-                      className="wh40k-button-danger p-1"
-                      title="Remove from monitoring"
-                      data-testid={`remove-server-btn-${server.server_id}`}
-                    >
+                    <button onClick={(e) => { e.stopPropagation(); onDelete(server.server_id); }} className="wh40k-button-danger p-1" title="Remove">
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
@@ -1168,70 +1138,35 @@ const HistoryChart = ({ serverId, history }) => {
       <div className="wh40k-card">
         <div className="flex items-center gap-2 mb-4">
           <Activity className="w-5 h-5 text-[#FFB000]" />
-          <h3 className="text-lg font-terminal text-glow uppercase">POPULATION TREND ANALYSIS</h3>
+          <h3 className="text-lg font-terminal text-glow uppercase">POPULATION TREND</h3>
         </div>
         <div className="empty-state h-[200px] flex items-center justify-center">
-          <p className="text-[#4A3300] uppercase">
-            {!serverId ? 'SELECT A SERVER TO VIEW TRENDS' : 'NO HISTORICAL DATA AVAILABLE'}
-          </p>
+          <p className="text-[#4A3300] uppercase">{!serverId ? 'SELECT A SERVER' : 'NO DATA'}</p>
         </div>
       </div>
     );
   }
 
-  const chartData = history.map((snapshot) => ({
-    time: new Date(snapshot.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    players: snapshot.players
+  const chartData = history.map((s) => ({
+    time: new Date(s.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    players: s.players
   }));
-
-  const CustomTooltip = ({ active, payload, label }) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-[#0A0A0A] border border-[rgba(255,176,0,0.6)] p-2">
-          <p className="text-[#FFB000] text-xs font-code">{label}</p>
-          {payload.map((entry, index) => (
-            <p key={index} className="text-[#A37000] text-xs">
-              {entry.name}: {entry.value}
-            </p>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
 
   return (
     <div className="wh40k-card">
       <div className="flex items-center gap-2 mb-4">
         <Activity className="w-5 h-5 text-[#FFB000]" />
-        <h3 className="text-lg font-terminal text-glow uppercase">POPULATION TREND ANALYSIS</h3>
+        <h3 className="text-lg font-terminal text-glow uppercase">POPULATION TREND</h3>
         <span className="text-xs text-[#4A3300] ml-2">SERVER: {serverId}</span>
       </div>
       <div className="h-[250px]">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,176,0,0.1)" />
-            <XAxis 
-              dataKey="time" 
-              stroke="#A37000" 
-              tick={{ fill: '#A37000', fontSize: 10 }}
-              tickLine={{ stroke: '#A37000' }}
-            />
-            <YAxis 
-              stroke="#A37000" 
-              tick={{ fill: '#A37000', fontSize: 10 }}
-              tickLine={{ stroke: '#A37000' }}
-            />
-            <Tooltip content={<CustomTooltip />} />
-            <Line 
-              type="monotone" 
-              dataKey="players" 
-              stroke="#FFB000" 
-              strokeWidth={2}
-              dot={{ fill: '#FFB000', strokeWidth: 0, r: 3 }}
-              activeDot={{ fill: '#FFB000', strokeWidth: 0, r: 5 }}
-              name="Players"
-            />
+            <XAxis dataKey="time" stroke="#A37000" tick={{ fill: '#A37000', fontSize: 10 }} />
+            <YAxis stroke="#A37000" tick={{ fill: '#A37000', fontSize: 10 }} />
+            <Tooltip contentStyle={{ background: '#0A0A0A', border: '1px solid rgba(255,176,0,0.6)' }} />
+            <Line type="monotone" dataKey="players" stroke="#FFB000" strokeWidth={2} dot={{ fill: '#FFB000', r: 3 }} name="Players" />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -1245,8 +1180,7 @@ const AutoRefreshIndicator = ({ nextRefresh }) => {
 
   useEffect(() => {
     const timer = setInterval(() => {
-      const now = Date.now();
-      const remaining = Math.max(0, Math.floor((nextRefresh - now) / 1000));
+      const remaining = Math.max(0, Math.floor((nextRefresh - Date.now()) / 1000));
       setCountdown(remaining);
     }, 1000);
     return () => clearInterval(timer);
@@ -1256,19 +1190,18 @@ const AutoRefreshIndicator = ({ nextRefresh }) => {
   const seconds = countdown % 60;
 
   return (
-    <div className="flex items-center gap-2 text-xs text-[#A37000]" data-testid="auto-refresh-indicator">
+    <div className="flex items-center gap-2 text-xs text-[#A37000]">
       <Clock className="w-4 h-4" />
-      <span>NEXT AUTO-UPLINK: </span>
-      <span className="font-code text-[#FFB000]">
-        {String(minutes).padStart(2, '0')}:{String(seconds).padStart(2, '0')}
-      </span>
+      <span>AUTO-UPLINK: </span>
+      <span className="font-code text-[#FFB000]">{String(minutes).padStart(2, '0')}:{String(seconds).padStart(2, '0')}</span>
       <span className="cursor-blink text-[#39FF14]">█</span>
     </div>
   );
 };
 
-// Main App Component
-function App() {
+// Main Dashboard Component
+const Dashboard = () => {
+  const { user, logout } = useAuth();
   const [servers, setServers] = useState([]);
   const [systemStatus, setSystemStatus] = useState(null);
   const [selectedServerId, setSelectedServerId] = useState(null);
@@ -1287,8 +1220,8 @@ function App() {
       setServers(response.data);
       setLastRefresh(new Date().toISOString());
     } catch (error) {
-      console.error("Error fetching servers:", error);
-      toast.error("Failed to fetch servers from Cogitator");
+      if (error.response?.status === 401) return;
+      toast.error("Failed to fetch servers");
     }
   }, []);
 
@@ -1315,12 +1248,11 @@ function App() {
     setIsLoading(true);
     try {
       await axios.post(`${API}/servers`, { server_id: serverId });
-      toast.success("Server added to Cogitator database");
+      toast.success("Server added!");
       await fetchServers();
       setSelectedServerId(serverId);
     } catch (error) {
-      const message = error.response?.data?.detail || "Failed to add server";
-      toast.error(message);
+      toast.error(error.response?.data?.detail || "Failed to add server");
     } finally {
       setIsLoading(false);
     }
@@ -1329,7 +1261,7 @@ function App() {
   const handleDeleteServer = async (serverId) => {
     try {
       await axios.delete(`${API}/servers/${serverId}`);
-      toast.success("Server removed from monitoring");
+      toast.success("Server removed");
       await fetchServers();
       if (selectedServerId === serverId) {
         setSelectedServerId(null);
@@ -1345,16 +1277,19 @@ function App() {
     try {
       await axios.post(`${API}/servers/refresh-all`);
       await fetchServers();
-      if (selectedServerId) {
-        await fetchHistory(selectedServerId);
-      }
+      if (selectedServerId) await fetchHistory(selectedServerId);
       setNextRefresh(Date.now() + 300000);
       toast.success("All servers refreshed");
     } catch (error) {
-      toast.error("Failed to refresh servers");
+      toast.error("Failed to refresh");
     } finally {
       setIsRefreshing(false);
     }
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    toast.success("Logged out");
   };
 
   useEffect(() => {
@@ -1363,62 +1298,28 @@ function App() {
   }, [fetchServers, fetchSystemStatus]);
 
   useEffect(() => {
-    if (selectedServerId) {
-      fetchHistory(selectedServerId);
-    }
+    if (selectedServerId) fetchHistory(selectedServerId);
   }, [selectedServerId, fetchHistory]);
 
   useEffect(() => {
     const interval = setInterval(() => {
       fetchServers();
-      if (selectedServerId) {
-        fetchHistory(selectedServerId);
-      }
+      if (selectedServerId) fetchHistory(selectedServerId);
       setNextRefresh(Date.now() + 300000);
     }, 300000);
-
     return () => clearInterval(interval);
   }, [fetchServers, fetchHistory, selectedServerId]);
 
   return (
-    <div className="app-container min-h-screen" data-testid="fivem-monitor-app">
+    <div className="app-container min-h-screen">
       <div className="scanlines-overlay"></div>
+      <Toaster theme="dark" toastOptions={{ style: { background: '#0A0A0A', border: '1px solid rgba(255, 176, 0, 0.6)', color: '#FFB000', borderRadius: '0' } }} />
+
+      {showSearch && <PlayerSearchModal onClose={() => setShowSearch(false)} />}
+      {playersServerId && <PlayersListModal serverId={playersServerId} onClose={() => setPlayersServerId(null)} />}
+      {detailServerId && <ServerDetailModal serverId={detailServerId} onClose={() => setDetailServerId(null)} />}
       
-      <Toaster 
-        theme="dark"
-        toastOptions={{
-          style: {
-            background: '#0A0A0A',
-            border: '1px solid rgba(255, 176, 0, 0.6)',
-            color: '#FFB000',
-            borderRadius: '0',
-          },
-        }}
-      />
-
-      {showSearch && (
-        <PlayerSearchModal onClose={() => setShowSearch(false)} />
-      )}
-
-      {playersServerId && (
-        <PlayersListModal 
-          serverId={playersServerId} 
-          onClose={() => setPlayersServerId(null)} 
-        />
-      )}
-
-      {detailServerId && (
-        <ServerDetailModal 
-          serverId={detailServerId} 
-          onClose={() => setDetailServerId(null)} 
-        />
-      )}
-      
-      <Header 
-        systemStatus={systemStatus} 
-        lastRefresh={lastRefresh} 
-        onOpenSearch={() => setShowSearch(true)}
-      />
+      <Header systemStatus={systemStatus} lastRefresh={lastRefresh} onOpenSearch={() => setShowSearch(true)} user={user} onLogout={handleLogout} />
       
       <main className="max-w-[1600px] mx-auto px-4 sm:px-8 py-6 space-y-6">
         <div className="flex justify-end">
@@ -1441,16 +1342,56 @@ function App() {
         <HistoryChart serverId={selectedServerId} history={history} />
         
         <footer className="wh40k-card text-center text-xs text-[#4A3300] space-y-1">
-          <p>THOUGHT FOR THE DAY: "THE EMPEROR PROTECTS"</p>
+          <p>"THE EMPEROR PROTECTS"</p>
           <p className="text-[#A37000]">
-            SERVERS MONITORED: {systemStatus?.servers_monitored || 0} | 
-            TOTAL SNAPSHOTS: {systemStatus?.total_snapshots || 0} | 
-            UPDATE INTERVAL: {systemStatus?.update_interval || '5 MINUTES'}
+            SERVERS: {systemStatus?.servers_monitored || 0} | SNAPSHOTS: {systemStatus?.total_snapshots || 0} | UPDATE: 5 MIN
           </p>
         </footer>
       </main>
     </div>
   );
+};
+
+// Main App Component
+function App() {
+  return (
+    <AuthProvider>
+      <AppRouter />
+    </AuthProvider>
+  );
 }
+
+// App Router
+const AppRouter = () => {
+  const { user, loading } = useAuth();
+
+  // Check for OAuth callback
+  if (window.location.hash?.includes('session_id=')) {
+    return <AuthCallback />;
+  }
+  
+  // Check for /auth/callback path
+  if (window.location.pathname === '/auth/callback') {
+    return <AuthCallback />;
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#050505] flex items-center justify-center">
+        <div className="scanlines-overlay"></div>
+        <div className="wh40k-card text-center">
+          <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" />
+          <p className="mt-4 text-[#A37000]">INITIALIZING COGITATOR...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
+  return <Dashboard />;
+};
 
 export default App;
