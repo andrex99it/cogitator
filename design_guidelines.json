@@ -1,0 +1,78 @@
+{
+  "theme": "dark",
+  "archetype": "Archetype 7: Electric & Neon (Retro-Futurism / The Terminal Look)",
+  "domain": "Game Server Dashboard (FiveM)",
+  "emotional_tone": "Grimdark, industrial, retro-tech, utilitarian, 40k Cogitator",
+  "typography": {
+    "heading_font": "VT323",
+    "body_font": "Share Tech Mono",
+    "mono_font": "JetBrains Mono",
+    "hierarchy": {
+      "h1": "text-5xl sm:text-6xl tracking-tighter uppercase",
+      "h2": "text-3xl sm:text-4xl tracking-tight uppercase",
+      "h3": "text-xl sm:text-2xl tracking-wide uppercase",
+      "h4": "text-lg uppercase",
+      "body": "text-base tracking-widest",
+      "small": "text-xs tracking-[0.2em] uppercase"
+    },
+    "notes": "All text must be strictly monospaced or terminal-style. Capitalize extensively for a 'command line' feel. Never use sans-serif like Inter."
+  },
+  "colors": {
+    "background": "#050505",
+    "surface": "#0A0A0A",
+    "surface_hover": "#111111",
+    "border": "rgba(255, 176, 0, 0.4)",
+    "border_focus": "rgba(255, 176, 0, 1)",
+    "text": {
+      "primary": "#FFB000",
+      "secondary": "#A37000",
+      "muted": "#4A3300",
+      "inverse": "#050505"
+    },
+    "status": {
+      "online": "#39FF14",
+      "offline": "#D32F2F",
+      "warning": "#FFB000"
+    },
+    "notes": "No gradients, no soft shadows. Only solid colors with 1px borders and hard contrasts. The entire app should look like an Amber phosphor CRT monitor."
+  },
+  "layout": {
+    "spacing_system": "Generous spacing but strictly gridded. p-4, p-6, p-8. Containers with borders MUST have internal padding.",
+    "container": "max-w-[1600px] mx-auto w-full px-4 sm:px-8",
+    "grid_strategy": "Control Room Bento. grid-cols-1 md:grid-cols-4 lg:grid-cols-6 gap-6. All cards must span specific columns and fill height.",
+    "alignment": "Strictly left-aligned or fully justified like old command prompt outputs. Asymmetry for the header, dense symmetry for the data tables.",
+    "borders": "border-collapse styles. 1px solid borders for all elements. No rounded corners (rounded-none)."
+  },
+  "surfaces": {
+    "cards": "Flat background (bg-[#0A0A0A]), 1px border border-[#FFB000]/40, NO rounded corners, NO box-shadow. Pure brutalist boxes.",
+    "inputs": "bg-transparent, border-b border-[#FFB000], text-[#FFB000], focus:ring-0 focus:outline-none focus:bg-[#FFB000]/10.",
+    "buttons": "bg-transparent border border-[#FFB000] text-[#FFB000] hover:bg-[#FFB000] hover:text-[#050505] transition-colors duration-150. Use text-shadow when active.",
+    "charts": "Recharts. No grid lines, transparent background, #FFB000 stroke for lines, 2px stroke width. Tooltips must have WH40k styling (black bg, amber border, amber text)."
+  },
+  "animations": {
+    "hover": "Instant color inversion on buttons (bg turns amber, text turns black).",
+    "crt_flicker": "Add a CSS keyframe animation for a subtle 1-2% opacity flicker to the entire body to simulate a CRT screen.",
+    "text_glow": "Text-shadow: 0 0 8px rgba(255, 176, 0, 0.6) on all active/primary text."
+  },
+  "icons_and_media": {
+    "icon_library": "lucide-react",
+    "icon_style": "Sharp, mono-line. Use Terminal, Skull, Activity, Target, Cpu, Wifi, Database.",
+    "image_urls": {},
+    "ascii_art": "Use ASCII art for the logo or header graphic. e.g., an Imperial Aquila or Mechanicus Skull drawn in ASCII characters using the <pre> tag."
+  },
+  "components_instructions": {
+    "navigation": "Top bar acting as a command prompt header: 'COGITATOR TERMINAL v.40.000 // UPLINK SECURE'. Include a ticking timestamp.",
+    "server_add_form": "Style as a command line interface: '> INPUT SERVER ID: [        ] [ EXECUTE ]'",
+    "server_list": "Display as a dense table or grid. Columns: SYS.NAME, COMMS(Discord), AUTH(License), XBL, POPULATION, MAX_CAPACITY, LATENCY(Ping), PROTOCOL(Game Type), ACTION(Remove).",
+    "charts": "Show historical player trends in a line chart below the server list. 'POPULATION TREND ANALYSIS'.",
+    "auto_refresh_indicator": "A blinking block cursor '█' or '[ UPLINKING... ]' text that changes state every 5 minutes.",
+    "shadcn_overrides": "Do NOT use default Shadcn themes. Strip all rounded corners (rounded-md -> rounded-none). Remove ring-offset. Change ring-ring to ring-[#FFB000]. Force dark mode on all components. Remove soft gray backgrounds."
+  },
+  "accessibility": {
+    "contrast": "Amber on Pitch Black provides extremely high contrast.",
+    "data_testids": "Ensure all interactive elements have data-testid (e.g., 'add-server-input', 'execute-button', 'server-row-{id}', 'remove-server-btn')."
+  },
+  "special_effects": {
+    "css_scanlines": ".scanlines-overlay { content: ''; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06)); background-size: 100% 2px, 3px 100%; pointer-events: none; z-index: 50; }"
+  }
+}
