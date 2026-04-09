@@ -164,7 +164,11 @@ async def clear_failed_attempts(identifier: str):
 
 # Auth Endpoints
 @api_router.post("/auth/register")
-async def register(input: UserRegister, response: Response):
+async def register(input: UserRegister, request: Request):
+    """Register a new user - ADMIN ONLY"""
+    # Require admin to create new users
+    await require_admin(request)
+    
     email = input.email.lower()
     
     existing = await db.users.find_one({"email": email})
@@ -184,12 +188,6 @@ async def register(input: UserRegister, response: Response):
     
     result = await db.users.insert_one(user_doc)
     user_id = str(result.inserted_id)
-    
-    access_token = create_access_token(user_id, email, "user")
-    refresh_token = create_refresh_token(user_id)
-    
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=900, path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
     
     return {
         "id": user_id,
@@ -339,19 +337,8 @@ async def google_auth_callback(input: GoogleAuthCallback, response: Response):
                 role = user.get("role", "user")
                 name = user.get("name", google_data.get("name", ""))
             else:
-                # Create new user
-                user_doc = {
-                    "email": email,
-                    "name": google_data.get("name", ""),
-                    "picture": google_data.get("picture", ""),
-                    "role": "user",
-                    "created_at": datetime.now(timezone.utc),
-                    "auth_provider": "google"
-                }
-                result = await db.users.insert_one(user_doc)
-                user_id = str(result.inserted_id)
-                role = "user"
-                name = google_data.get("name", "")
+                # User not found - only pre-registered users can login
+                raise HTTPException(status_code=403, detail="Account not found. Contact an administrator to create your account.")
             
             access_token = create_access_token(user_id, email, role)
             refresh_token = create_refresh_token(user_id)
@@ -379,6 +366,65 @@ async def get_all_users(request: Request):
     for user in users:
         user["id"] = str(user.pop("_id"))
     return users
+
+class CreateUserInput(BaseModel):
+    email: EmailStr
+    name: str
+    password: Optional[str] = None
+    role: str = "user"
+    auth_provider: str = "email"
+
+@api_router.post("/admin/users")
+async def admin_create_user(input: CreateUserInput, request: Request):
+    """Admin endpoint to create users (email or Google)"""
+    await require_admin(request)
+    
+    email = input.email.lower()
+    
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    user_doc = {
+        "email": email,
+        "name": input.name,
+        "role": input.role if input.role in ["user", "admin"] else "user",
+        "created_at": datetime.now(timezone.utc),
+        "auth_provider": input.auth_provider
+    }
+    
+    # Only add password hash for email auth
+    if input.auth_provider == "email":
+        if not input.password:
+            raise HTTPException(status_code=400, detail="Password required for email authentication")
+        user_doc["password_hash"] = hash_password(input.password)
+    
+    result = await db.users.insert_one(user_doc)
+    user_id = str(result.inserted_id)
+    
+    return {
+        "id": user_id,
+        "email": email,
+        "name": input.name,
+        "role": user_doc["role"],
+        "auth_provider": input.auth_provider
+    }
+
+@api_router.delete("/admin/users/{user_id}")
+async def admin_delete_user(user_id: str, request: Request):
+    """Admin endpoint to delete users"""
+    current_user = await require_admin(request)
+    
+    # Prevent self-deletion
+    if current_user.get("id") == user_id:
+        raise HTTPException(status_code=400, detail="Cannot delete your own account")
+    
+    result = await db.users.delete_one({"_id": ObjectId(user_id)})
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return {"message": "User deleted"}
 
 @api_router.put("/admin/users/{user_id}/role")
 async def update_user_role(user_id: str, role: str, request: Request):
