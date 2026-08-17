@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 from datetime import datetime, timezone
@@ -62,31 +63,28 @@ def test_extract_full_server_data_reports_invalid_payload():
     assert server.extract_full_server_data({})["status"] == "error"
 
 
-@pytest.mark.asyncio
-async def test_fetch_server_data_maps_upstream_failure(monkeypatch):
+def test_fetch_server_data_maps_upstream_failure(monkeypatch):
     async def raise_bad_gateway(server_id):
         raise HTTPException(status_code=502, detail="Could not reach the FiveM API")
 
     monkeypatch.setattr(server, "fetch_fivem_json", raise_bad_gateway)
-    data = await server.fetch_server_data("abc123")
+    data = asyncio.run(server.fetch_server_data("abc123"))
     assert data == {"status": "error", "error": "Could not reach the FiveM API"}
 
 
-@pytest.mark.asyncio
-async def test_fetch_server_data_maps_timeout(monkeypatch):
+def test_fetch_server_data_maps_timeout(monkeypatch):
     async def raise_timeout(server_id):
         raise HTTPException(status_code=504, detail="Connection to FiveM API timed out")
 
     monkeypatch.setattr(server, "fetch_fivem_json", raise_timeout)
-    assert (await server.fetch_server_data("abc123"))["status"] == "timeout"
+    assert asyncio.run(server.fetch_server_data("abc123"))["status"] == "timeout"
 
 
-@pytest.mark.asyncio
-async def test_fetch_server_data_flags_missing_data_section(monkeypatch):
+def test_fetch_server_data_flags_missing_data_section(monkeypatch):
     async def return_empty(server_id):
         return {}
 
     monkeypatch.setattr(server, "fetch_fivem_json", return_empty)
-    data = await server.fetch_server_data("abc123")
+    data = asyncio.run(server.fetch_server_data("abc123"))
     assert data["status"] == "error"
     assert data["error"] == "Invalid response structure"
