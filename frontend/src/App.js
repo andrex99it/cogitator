@@ -3,24 +3,14 @@ import "@/App.css";
 import axios from "axios";
 import { 
   Terminal, Skull, Activity, Database, Trash2, RefreshCw, Plus, Users, Server, Clock,
-  Eye, X, Code, Globe, Shield, Cpu, Tag, Image, List, ChevronDown, ChevronUp, Copy, Check,
-  UserCircle, Hash, Signal, Search, Gamepad2, Key, Monitor, Fingerprint, LogIn, LogOut, User, Mail, Lock, Settings, UserPlus
+  Eye, Code, Globe, Shield, Cpu, List, ChevronDown, ChevronUp, Copy, Check,
+  UserCircle, Hash, Signal, Search, Gamepad2, Key, Monitor, LogIn, LogOut, User, Mail, Lock, Settings, UserPlus
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Toaster, toast } from "sonner";
-
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
-
-axios.defaults.withCredentials = true;
-
-function formatApiErrorDetail(detail) {
-  if (detail == null) return "Something went wrong. Please try again.";
-  if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return detail.map((e) => (e && typeof e.msg === "string" ? e.msg : JSON.stringify(e))).filter(Boolean).join(" ");
-  if (detail && typeof detail.msg === "string") return detail.msg;
-  return String(detail);
-}
+import { API, apiErrorMessage } from "@/lib/api";
+import { LoadingOverlay, LoadingScreen, Spinner } from "@/components/common/Loaders";
+import { ModalShell, ModalCloseButton } from "@/components/common/ModalShell";
 
 // Auth Context
 const AuthContext = createContext(null);
@@ -91,8 +81,7 @@ const AuthCallback = () => {
           window.location.href = '/';
         } catch (error) {
           console.error('Google auth error:', error);
-          const errorMsg = error.response?.data?.detail || 'Authentication failed';
-          toast.error(errorMsg);
+          toast.error(apiErrorMessage(error, 'Authentication failed'));
           setTimeout(() => { window.location.href = '/'; }, 2000);
         }
       } else {
@@ -102,15 +91,7 @@ const AuthCallback = () => {
     processCallback();
   }, [handleGoogleCallback]);
 
-  return (
-    <div className="min-h-screen bg-[#050505] flex items-center justify-center">
-      <div className="scanlines-overlay"></div>
-      <div className="wh40k-card text-center">
-        <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" />
-        <p className="mt-4 text-[#A37000]">PROCESSING AUTHENTICATION...</p>
-      </div>
-    </div>
-  );
+  return <LoadingScreen message="PROCESSING AUTHENTICATION..." />;
 };
 
 // Login Page Component (No registration - admin only)
@@ -130,7 +111,7 @@ const LoginPage = () => {
       await login(email, password);
       toast.success("Login successful!");
     } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || err.message);
+      setError(apiErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -266,7 +247,7 @@ const AdminPanelModal = ({ onClose }) => {
       setShowCreateForm(false);
       fetchUsers();
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail));
+      toast.error(apiErrorMessage(error));
     } finally {
       setCreating(false);
     }
@@ -279,7 +260,7 @@ const AdminPanelModal = ({ onClose }) => {
       toast.success("User deleted");
       fetchUsers();
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail));
+      toast.error(apiErrorMessage(error));
     }
   };
 
@@ -294,9 +275,7 @@ const AdminPanelModal = ({ onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/95 z-50 overflow-y-auto">
-      <div className="min-h-screen p-4 sm:p-8">
-        <div className="max-w-4xl mx-auto">
+    <ModalShell>
           <div className="wh40k-card mb-6">
             <div className="flex justify-between items-center">
               <div className="flex items-center gap-3">
@@ -306,9 +285,7 @@ const AdminPanelModal = ({ onClose }) => {
                   <p className="text-xs text-[#A37000]">Manage users and permissions</p>
                 </div>
               </div>
-              <button onClick={onClose} className="wh40k-button p-2" data-testid="close-admin-modal">
-                <X className="w-5 h-5" />
-              </button>
+              <ModalCloseButton onClose={onClose} testId="close-admin-modal" />
             </div>
           </div>
 
@@ -404,7 +381,7 @@ const AdminPanelModal = ({ onClose }) => {
 
             {loading ? (
               <div className="text-center py-8">
-                <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" />
+                <Spinner />
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -454,9 +431,7 @@ const AdminPanelModal = ({ onClose }) => {
               </div>
             )}
           </div>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };
 
@@ -591,16 +566,14 @@ const PlayerSearchModal = ({ onClose }) => {
   );
 
   return (
-    <div className="fixed inset-0 bg-black/95 z-50 overflow-y-auto">
-      <div className="min-h-screen p-4 sm:p-8">
-        <div className="max-w-4xl mx-auto">
+    <ModalShell>
           <div className="wh40k-card mb-6">
             <div className="flex justify-between items-center">
               <div className="flex items-center gap-3">
                 <Search className="w-8 h-8 text-[#FFB000]" />
                 <h2 className="text-2xl font-terminal text-glow uppercase">RICERCA PLAYER</h2>
               </div>
-              <button onClick={onClose} className="wh40k-button p-2"><X className="w-5 h-5" /></button>
+              <ModalCloseButton onClose={onClose} />
             </div>
           </div>
 
@@ -650,9 +623,7 @@ const PlayerSearchModal = ({ onClose }) => {
               )}
             </div>
           )}
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };
 
@@ -666,18 +637,16 @@ const PlayersListModal = ({ serverId, onClose }) => {
     axios.get(`${API}/servers/${serverId}/players`).then(r => setData(r.data)).catch(() => toast.error("Failed")).finally(() => setLoading(false));
   }, [serverId]);
 
-  if (loading) return <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center"><div className="wh40k-card"><RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" /></div></div>;
+  if (loading) return <LoadingOverlay />;
 
   const players = (data?.players || []).filter(p => p.name?.toLowerCase().includes(search.toLowerCase()));
 
   return (
-    <div className="fixed inset-0 bg-black/95 z-50 overflow-y-auto">
-      <div className="min-h-screen p-4 sm:p-8">
-        <div className="max-w-[1800px] mx-auto">
+    <ModalShell maxWidth="max-w-[1800px]">
           <div className="wh40k-card mb-4">
             <div className="flex justify-between items-start">
               <div><h2 className="text-2xl font-terminal text-glow uppercase flex items-center gap-3"><Users className="w-8 h-8" />PLAYERS</h2><p className="text-xs text-[#A37000]">{serverId}</p></div>
-              <button onClick={onClose} className="wh40k-button p-2"><X className="w-5 h-5" /></button>
+              <ModalCloseButton onClose={onClose} />
             </div>
             <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search..." className="wh40k-input w-full mt-4" />
           </div>
@@ -698,9 +667,7 @@ const PlayersListModal = ({ serverId, onClose }) => {
               </tbody>
             </table>
           </div>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };
 
@@ -715,7 +682,7 @@ const ServerDetailModal = ({ serverId, onClose }) => {
     axios.get(`${API}/servers/${serverId}/full`).then(r => setData(r.data)).catch(() => toast.error("Failed")).finally(() => setLoading(false));
   }, [serverId]);
 
-  if (loading) return <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center"><div className="wh40k-card"><RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" /></div></div>;
+  if (loading) return <LoadingOverlay />;
 
   const d = data?.extracted_data || {};
   const raw = data?.raw_api_response || {};
@@ -732,13 +699,11 @@ const ServerDetailModal = ({ serverId, onClose }) => {
   const Row = ({ l, v }) => <div className="flex justify-between py-1 border-b border-[rgba(255,176,0,0.1)]"><span className="text-xs text-[#A37000] uppercase">{l}</span><span className="text-xs text-[#FFB000]">{v || 'N/A'}</span></div>;
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 overflow-y-auto">
-      <div className="min-h-screen p-4 sm:p-8">
-        <div className="max-w-4xl mx-auto">
+    <ModalShell overlayClassName="bg-black/90">
           <div className="wh40k-card mb-4">
             <div className="flex justify-between items-start">
               <div><h2 className="text-2xl font-terminal text-glow uppercase">{d.hostname_clean || serverId}</h2><p className="text-xs text-[#A37000]">{serverId}</p></div>
-              <button onClick={onClose} className="wh40k-button p-2"><X className="w-5 h-5" /></button>
+              <ModalCloseButton onClose={onClose} />
             </div>
             <div className="grid grid-cols-4 gap-4 mt-4">
               <div className="text-center p-3 bg-[#050505] border border-[rgba(255,176,0,0.3)]"><div className="text-2xl font-terminal text-[#39FF14]">{d.clients || 0}</div><div className="text-xs text-[#A37000]">ONLINE</div></div>
@@ -764,9 +729,7 @@ const ServerDetailModal = ({ serverId, onClose }) => {
               </Section>
             </div>
           )}
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };
 
@@ -892,7 +855,7 @@ const Dashboard = () => {
   const handleAdd = async (id) => {
     setIsLoading(true);
     try { await axios.post(`${API}/servers`, { server_id: id }); toast.success("Server added!"); fetchServers(); setSelectedServerId(id); }
-    catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+    catch (e) { toast.error(apiErrorMessage(e, "Failed")); }
     finally { setIsLoading(false); }
   };
 
@@ -935,7 +898,7 @@ const Dashboard = () => {
 const AppRouter = () => {
   const { user, loading } = useAuth();
   if (window.location.hash?.includes('session_id=') || window.location.pathname === '/auth/callback') return <AuthCallback />;
-  if (loading) return <div className="min-h-screen bg-[#050505] flex items-center justify-center"><div className="scanlines-overlay"></div><div className="wh40k-card"><RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" /><p className="mt-4 text-[#A37000]">INITIALIZING...</p></div></div>;
+  if (loading) return <LoadingScreen message="INITIALIZING..." />;
   if (!user) return <LoginPage />;
   return <Dashboard />;
 };
