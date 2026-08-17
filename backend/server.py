@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends
+from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response, Depends
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
@@ -18,6 +18,7 @@ import jwt
 import secrets
 import re
 from bson import ObjectId
+from bson.errors import InvalidId
 
 ROOT_DIR = Path(__file__).parent
 
@@ -42,9 +43,47 @@ FIVEM_API_BASE = "https://servers-frontend.fivem.net/api/servers/single"
 
 # JWT Configuration
 JWT_ALGORITHM = "HS256"
+MIN_JWT_SECRET_LENGTH = 32
+MIN_PASSWORD_LENGTH = 12
+
+JWT_SECRET = os.environ.get("JWT_SECRET", "")
+if len(JWT_SECRET) < MIN_JWT_SECRET_LENGTH:
+    raise RuntimeError(
+        f"JWT_SECRET must be set to a random value of at least {MIN_JWT_SECRET_LENGTH} characters"
+    )
 
 def get_jwt_secret() -> str:
-    return os.environ["JWT_SECRET"]
+    return JWT_SECRET
+
+def parse_object_id(value: str) -> ObjectId:
+    try:
+        return ObjectId(value)
+    except (InvalidId, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid identifier")
+
+
+SERVER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+def validate_server_id(server_id: str) -> str:
+    """FiveM server ids are short alphanumeric join codes.
+
+    Validating them keeps caller-supplied values out of the upstream request path.
+    """
+    if not SERVER_ID_PATTERN.match(server_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid server id")
+    return server_id
+
+def validate_password_strength(password: str) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters long"
+        )
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
+        raise HTTPException(
+            status_code=400,
+            detail="Password must contain both letters and digits"
+        )
 
 # Password Hashing
 def hash_password(password: str) -> str:
@@ -87,7 +126,11 @@ async def get_current_user(request: Request) -> dict:
         payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
-        user = await db.users.find_one({"_id": ObjectId(payload["sub"])}, {"_id": 0, "password_hash": 0})
+        try:
+            user_object_id = ObjectId(payload["sub"])
+        except (InvalidId, TypeError, KeyError):
+            raise HTTPException(status_code=401, detail="Invalid token")
+        user = await db.users.find_one({"_id": user_object_id}, {"_id": 0, "password_hash": 0})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         user["id"] = payload["sub"]
@@ -175,6 +218,7 @@ async def register(input: UserRegister, request: Request):
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     
+    validate_password_strength(input.password)
     password_hash = hash_password(input.password)
     
     user_doc = {
@@ -252,7 +296,12 @@ async def refresh_token(request: Request, response: Response):
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
         
-        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
+        try:
+            user_object_id = ObjectId(payload["sub"])
+        except (InvalidId, TypeError, KeyError):
+            raise HTTPException(status_code=401, detail="Invalid refresh token")
+        
+        user = await db.users.find_one({"_id": user_object_id})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         
@@ -280,13 +329,19 @@ async def forgot_password(input: ForgotPassword):
             "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
             "used": False
         })
-        logger.info(f"Password reset link: /reset-password?token={token}")
+        logger.info("Password reset token issued")
     
     return {"message": "If email exists, reset link has been sent"}
 
 @api_router.post("/auth/reset-password")
 async def reset_password(input: ResetPassword):
-    token_doc = await db.password_reset_tokens.find_one({"token": input.token, "used": False})
+    validate_password_strength(input.new_password)
+    
+    # Consume the token atomically so it cannot be replayed
+    token_doc = await db.password_reset_tokens.find_one_and_update(
+        {"token": input.token, "used": False},
+        {"$set": {"used": True, "used_at": datetime.now(timezone.utc)}}
+    )
     if not token_doc:
         raise HTTPException(status_code=400, detail="Invalid or expired token")
     
@@ -301,13 +356,13 @@ async def reset_password(input: ResetPassword):
     
     password_hash = hash_password(input.new_password)
     await db.users.update_one(
-        {"_id": ObjectId(token_doc["user_id"])},
+        {"_id": parse_object_id(token_doc["user_id"])},
         {"$set": {"password_hash": password_hash}}
     )
     
-    await db.password_reset_tokens.update_one(
-        {"token": input.token},
-        {"$set": {"used": True}}
+    # Invalidate any other outstanding reset tokens for this user
+    await db.password_reset_tokens.delete_many(
+        {"user_id": token_doc["user_id"], "token": {"$ne": input.token}}
     )
     
     return {"message": "Password reset successfully"}
@@ -397,6 +452,7 @@ async def admin_create_user(input: CreateUserInput, request: Request):
     if input.auth_provider == "email":
         if not input.password:
             raise HTTPException(status_code=400, detail="Password required for email authentication")
+        validate_password_strength(input.password)
         user_doc["password_hash"] = hash_password(input.password)
     
     result = await db.users.insert_one(user_doc)
@@ -419,7 +475,7 @@ async def admin_delete_user(user_id: str, request: Request):
     if current_user.get("id") == user_id:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
     
-    result = await db.users.delete_one({"_id": ObjectId(user_id)})
+    result = await db.users.delete_one({"_id": parse_object_id(user_id)})
     
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
@@ -433,7 +489,7 @@ async def update_user_role(user_id: str, role: str, request: Request):
         raise HTTPException(status_code=400, detail="Invalid role")
     
     result = await db.users.update_one(
-        {"_id": ObjectId(user_id)},
+        {"_id": parse_object_id(user_id)},
         {"$set": {"role": role}}
     )
     
@@ -444,7 +500,7 @@ async def update_user_role(user_id: str, role: str, request: Request):
 
 # Define Models for FiveM
 class ServerCreate(BaseModel):
-    server_id: str
+    server_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 class Server(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -586,6 +642,7 @@ def extract_full_server_data(data: Dict[str, Any]) -> Dict[str, Any]:
 
 async def fetch_server_data(server_id: str) -> Dict[str, Any]:
     """Fetch server data from FiveM API"""
+    validate_server_id(server_id)
     async with httpx.AsyncClient(timeout=15.0) as http_client:
         try:
             url = f"{FIVEM_API_BASE}/{server_id}"
@@ -699,27 +756,26 @@ async def background_update_loop():
 
 # Admin seeding
 async def seed_admin():
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@example.com")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
+    admin_email = os.environ.get("ADMIN_EMAIL", "").lower()
+    admin_password = os.environ.get("ADMIN_PASSWORD", "")
     
-    existing = await db.users.find_one({"email": admin_email})
-    if existing is None:
-        hashed = hash_password(admin_password)
-        await db.users.insert_one({
-            "email": admin_email,
-            "password_hash": hashed,
-            "name": "Admin",
-            "role": "admin",
-            "created_at": datetime.now(timezone.utc),
-            "auth_provider": "email"
-        })
-        logger.info(f"Admin user created: {admin_email}")
-    elif not verify_password(admin_password, existing.get("password_hash", "")):
-        await db.users.update_one(
-            {"email": admin_email},
-            {"$set": {"password_hash": hash_password(admin_password)}}
+    if admin_email and admin_password and len(admin_password) >= MIN_PASSWORD_LENGTH:
+        existing = await db.users.find_one({"email": admin_email})
+        if existing is None:
+            await db.users.insert_one({
+                "email": admin_email,
+                "password_hash": hash_password(admin_password),
+                "name": "Admin",
+                "role": "admin",
+                "created_at": datetime.now(timezone.utc),
+                "auth_provider": "email"
+            })
+            logger.info("Admin user created")
+    else:
+        logger.warning(
+            "Admin seeding skipped: set ADMIN_EMAIL and an ADMIN_PASSWORD of at least "
+            f"{MIN_PASSWORD_LENGTH} characters to bootstrap the first admin"
         )
-        logger.info(f"Admin password updated: {admin_email}")
     
     # Create indexes
     await db.users.create_index("email", unique=True)
@@ -732,25 +788,6 @@ async def startup_event():
     await seed_admin()
     asyncio.create_task(background_update_loop())
     logger.info("Background update task started")
-    
-    # Write test credentials
-    try:
-        os.makedirs("/app/memory", exist_ok=True)
-        with open("/app/memory/test_credentials.md", "w") as f:
-            f.write(f"# Test Credentials\n\n")
-            f.write(f"## Admin\n")
-            f.write(f"- Email: {os.environ.get('ADMIN_EMAIL', 'admin@example.com')}\n")
-            f.write(f"- Password: {os.environ.get('ADMIN_PASSWORD', 'admin123')}\n")
-            f.write(f"- Role: admin\n\n")
-            f.write(f"## Auth Endpoints\n")
-            f.write(f"- POST /api/auth/register\n")
-            f.write(f"- POST /api/auth/login\n")
-            f.write(f"- POST /api/auth/logout\n")
-            f.write(f"- GET /api/auth/me\n")
-            f.write(f"- POST /api/auth/refresh\n")
-            f.write(f"- POST /api/auth/google/callback\n")
-    except Exception as e:
-        logger.error(f"Error writing test credentials: {e}")
 
 # API Routes (Protected - require authentication)
 @api_router.get("/")
@@ -847,6 +884,7 @@ async def delete_server(server_id: str, request: Request):
 async def get_server_players(server_id: str, request: Request):
     """Get players list with identifiers for a server from FiveM API"""
     await get_current_user(request)
+    validate_server_id(server_id)
     
     async with httpx.AsyncClient(timeout=15.0) as http_client:
         try:
@@ -924,7 +962,7 @@ async def get_server_players(server_id: str, request: Request):
             raise
         except Exception as e:
             logger.error(f"Error fetching players for {server_id}: {str(e)}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=502, detail="Failed to fetch player data from FiveM API")
 
 
 class SearchQuery(BaseModel):
@@ -1100,6 +1138,7 @@ async def search_players_across_servers(query: SearchQuery, request: Request):
 async def get_server_full_data(server_id: str, request: Request):
     """Get FULL detailed data for a server from FiveM API"""
     await get_current_user(request)
+    validate_server_id(server_id)
     
     async with httpx.AsyncClient(timeout=15.0) as http_client:
         try:
@@ -1130,10 +1169,10 @@ async def get_server_full_data(server_id: str, request: Request):
             raise
         except Exception as e:
             logger.error(f"Error fetching full data for {server_id}: {str(e)}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=502, detail="Failed to fetch server data from FiveM API")
 
 @api_router.get("/servers/{server_id}/history", response_model=List[SnapshotResponse])
-async def get_server_history(server_id: str, request: Request, limit: int = 100):
+async def get_server_history(server_id: str, request: Request, limit: int = Query(100, ge=1, le=1000)):
     """Get historical snapshots for a server"""
     await get_current_user(request)
     
@@ -1187,13 +1226,25 @@ async def system_status(request: Request):
 app.include_router(api_router)
 
 # CORS Configuration
-frontend_url = os.environ.get("FRONTEND_URL", "https://grimdark-fivem.preview.emergentagent.com")
+# Origins come from the environment only: credentialed requests must never be
+# allowed from an origin that is not explicitly configured for the deployment.
+allowed_origins = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", "").split(",")
+    if origin.strip() and origin.strip() != "*"
+]
+frontend_url = os.environ.get("FRONTEND_URL", "").strip()
+if frontend_url and frontend_url not in allowed_origins:
+    allowed_origins.append(frontend_url)
+if not allowed_origins:
+    logger.warning("No CORS origins configured: set CORS_ORIGINS or FRONTEND_URL")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[frontend_url, "http://localhost:3000", "https://grimdark-fivem.preview.emergentagent.com"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 @app.on_event("shutdown")
