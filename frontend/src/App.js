@@ -22,6 +22,16 @@ function formatApiErrorDetail(detail) {
   return String(detail);
 }
 
+// Builds a user-facing message for a failed request while keeping the cause in the console
+function describeRequestError(error, fallback) {
+  console.error(fallback, error);
+  const detail = error?.response?.data?.detail;
+  if (detail != null) return `${fallback}: ${formatApiErrorDetail(detail)}`;
+  if (error?.response?.status) return `${fallback}: HTTP ${error.response.status}`;
+  if (error?.message) return `${fallback}: ${error.message}`;
+  return fallback;
+}
+
 // Auth Context
 const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
@@ -40,6 +50,11 @@ const AuthProvider = ({ children }) => {
       setUser(response.data);
     } catch (error) {
       setUser(null);
+      const status = error?.response?.status;
+      // A 401 simply means "not logged in"; anything else is a real failure worth surfacing
+      if (status !== 401) {
+        toast.error(describeRequestError(error, "Could not verify your session"));
+      }
     } finally {
       setLoading(false);
     }
@@ -54,8 +69,13 @@ const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
-    await axios.post(`${API}/auth/logout`);
-    setUser(null);
+    try {
+      await axios.post(`${API}/auth/logout`);
+    } catch (error) {
+      toast.error(describeRequestError(error, "Logout failed on the server, clearing local session"));
+    } finally {
+      setUser(null);
+    }
   };
 
   const googleLogin = () => {
@@ -90,9 +110,7 @@ const AuthCallback = () => {
           await handleGoogleCallback(sessionIdMatch[1]);
           window.location.href = '/';
         } catch (error) {
-          console.error('Google auth error:', error);
-          const errorMsg = error.response?.data?.detail || 'Authentication failed';
-          toast.error(errorMsg);
+          toast.error(describeRequestError(error, 'Authentication failed'));
           setTimeout(() => { window.location.href = '/'; }, 2000);
         }
       } else {
@@ -130,7 +148,7 @@ const LoginPage = () => {
       await login(email, password);
       toast.success("Login successful!");
     } catch (err) {
-      setError(formatApiErrorDetail(err.response?.data?.detail) || err.message);
+      setError(describeRequestError(err, "Login failed"));
     } finally {
       setLoading(false);
     }
@@ -248,7 +266,7 @@ const AdminPanelModal = ({ onClose }) => {
       const response = await axios.get(`${API}/admin/users`);
       setUsers(response.data);
     } catch (error) {
-      toast.error("Failed to fetch users");
+      toast.error(describeRequestError(error, "Failed to fetch users"));
     } finally {
       setLoading(false);
     }
@@ -266,7 +284,7 @@ const AdminPanelModal = ({ onClose }) => {
       setShowCreateForm(false);
       fetchUsers();
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail));
+      toast.error(describeRequestError(error, "Failed to create user"));
     } finally {
       setCreating(false);
     }
@@ -279,7 +297,7 @@ const AdminPanelModal = ({ onClose }) => {
       toast.success("User deleted");
       fetchUsers();
     } catch (error) {
-      toast.error(formatApiErrorDetail(error.response?.data?.detail));
+      toast.error(describeRequestError(error, "Failed to delete user"));
     }
   };
 
@@ -289,7 +307,7 @@ const AdminPanelModal = ({ onClose }) => {
       toast.success("Role updated");
       fetchUsers();
     } catch (error) {
-      toast.error("Failed to update role");
+      toast.error(describeRequestError(error, "Failed to update role"));
     }
   };
 
@@ -579,7 +597,9 @@ const PlayerSearchModal = ({ onClose }) => {
       setResults(response.data);
       if (response.data.total_matches === 0) toast.info(`Nessun risultato su ${response.data.total_servers_scanned} server`);
       else toast.success(`Trovati ${response.data.total_matches} risultati!`);
-    } catch (error) { toast.error("Errore durante la ricerca"); }
+      const failed = response.data.failed_servers || [];
+      if (failed.length > 0) toast.warning(`${failed.length} server non interrogabili: ${failed.map(f => f.server_id).join(", ")}`);
+    } catch (error) { toast.error(describeRequestError(error, "Errore durante la ricerca")); }
     finally { setSearching(false); }
   };
 
@@ -663,7 +683,10 @@ const PlayersListModal = ({ serverId, onClose }) => {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    axios.get(`${API}/servers/${serverId}/players`).then(r => setData(r.data)).catch(() => toast.error("Failed")).finally(() => setLoading(false));
+    axios.get(`${API}/servers/${serverId}/players`)
+      .then(r => setData(r.data))
+      .catch(e => toast.error(describeRequestError(e, "Failed to load players")))
+      .finally(() => setLoading(false));
   }, [serverId]);
 
   if (loading) return <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center"><div className="wh40k-card"><RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" /></div></div>;
@@ -712,7 +735,10 @@ const ServerDetailModal = ({ serverId, onClose }) => {
   const [sections, setSections] = useState({ basic: true, identifiers: true, project: true, technical: true, resources: false });
 
   useEffect(() => {
-    axios.get(`${API}/servers/${serverId}/full`).then(r => setData(r.data)).catch(() => toast.error("Failed")).finally(() => setLoading(false));
+    axios.get(`${API}/servers/${serverId}/full`)
+      .then(r => setData(r.data))
+      .catch(e => toast.error(describeRequestError(e, "Failed to load server details")))
+      .finally(() => setLoading(false));
   }, [serverId]);
 
   if (loading) return <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center"><div className="wh40k-card"><RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#FFB000]" /></div></div>;
@@ -870,16 +896,18 @@ const Dashboard = () => {
   const [nextRefresh, setNextRefresh] = useState(Date.now() + 300000);
 
   const fetchServers = useCallback(async () => {
-    try { const r = await axios.get(`${API}/servers`); setServers(r.data); } catch (e) { if (e.response?.status !== 401) toast.error("Failed to fetch servers"); }
+    try { const r = await axios.get(`${API}/servers`); setServers(r.data); } catch (e) { if (e.response?.status !== 401) toast.error(describeRequestError(e, "Failed to fetch servers")); }
   }, []);
 
   const fetchStatus = useCallback(async () => {
-    try { const r = await axios.get(`${API}/system/status`); setSystemStatus(r.data); } catch (e) {}
+    try { const r = await axios.get(`${API}/system/status`); setSystemStatus(r.data); }
+    catch (e) { if (e.response?.status !== 401) toast.error(describeRequestError(e, "Failed to fetch system status")); }
   }, []);
 
   const fetchHistory = useCallback(async (id) => {
     if (!id) return;
-    try { const r = await axios.get(`${API}/servers/${id}/history`); setHistory(r.data); } catch (e) {}
+    try { const r = await axios.get(`${API}/servers/${id}/history`); setHistory(r.data); }
+    catch (e) { if (e.response?.status !== 401) toast.error(describeRequestError(e, "Failed to fetch server history")); }
   }, []);
 
   useEffect(() => { fetchServers(); fetchStatus(); }, [fetchServers, fetchStatus]);
@@ -892,27 +920,33 @@ const Dashboard = () => {
   const handleAdd = async (id) => {
     setIsLoading(true);
     try { await axios.post(`${API}/servers`, { server_id: id }); toast.success("Server added!"); fetchServers(); setSelectedServerId(id); }
-    catch (e) { toast.error(e.response?.data?.detail || "Failed"); }
+    catch (e) { toast.error(describeRequestError(e, "Failed to add server")); }
     finally { setIsLoading(false); }
   };
 
   const handleDelete = async (id) => {
     try { await axios.delete(`${API}/servers/${id}`); toast.success("Removed"); fetchServers(); if (selectedServerId === id) { setSelectedServerId(null); setHistory([]); } }
-    catch (e) { toast.error("Failed"); }
+    catch (e) { toast.error(describeRequestError(e, "Failed to remove server")); }
   };
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    try { await axios.post(`${API}/servers/refresh-all`); fetchServers(); if (selectedServerId) fetchHistory(selectedServerId); setNextRefresh(Date.now() + 300000); toast.success("Refreshed"); }
-    catch (e) { toast.error("Failed"); }
+    try {
+      const r = await axios.post(`${API}/servers/refresh-all`);
+      fetchServers();
+      if (selectedServerId) fetchHistory(selectedServerId);
+      setNextRefresh(Date.now() + 300000);
+      const failed = r.data?.failed_servers || [];
+      if (failed.length > 0) toast.warning(`Refreshed, ${failed.length} server(s) failed: ${failed.join(", ")}`);
+      else toast.success("Refreshed");
+    }
+    catch (e) { toast.error(describeRequestError(e, "Failed to refresh servers")); }
     finally { setIsRefreshing(false); }
   };
 
   return (
     <div className="app-container min-h-screen">
       <div className="scanlines-overlay"></div>
-      <Toaster theme="dark" toastOptions={{ style: { background: '#0A0A0A', border: '1px solid rgba(255, 176, 0, 0.6)', color: '#FFB000', borderRadius: '0' } }} />
-      
       {showSearch && <PlayerSearchModal onClose={() => setShowSearch(false)} />}
       {showAdmin && <AdminPanelModal onClose={() => setShowAdmin(false)} />}
       {playersServerId && <PlayersListModal serverId={playersServerId} onClose={() => setPlayersServerId(null)} />}
@@ -941,7 +975,13 @@ const AppRouter = () => {
 };
 
 function App() {
-  return <AuthProvider><AppRouter /></AuthProvider>;
+  return (
+    <AuthProvider>
+      {/* Mounted at the root so errors raised before/outside the dashboard are still shown */}
+      <Toaster theme="dark" toastOptions={{ style: { background: '#0A0A0A', border: '1px solid rgba(255, 176, 0, 0.6)', color: '#FFB000', borderRadius: '0' } }} />
+      <AppRouter />
+    </AuthProvider>
+  );
 }
 
 export default App;
