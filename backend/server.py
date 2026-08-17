@@ -16,8 +16,20 @@ import asyncio
 import bcrypt
 import jwt
 import secrets
-import re
 from bson import ObjectId
+
+from auth_utils import clear_auth_cookies, set_auth_cookies, to_utc_datetime
+from fivem import (
+    FiveMApiError,
+    clean_hostname,
+    extract_full_server_data,
+    fetch_server_json,
+    fivem_client,
+    match_player,
+    max_clients,
+    parse_player_identifiers,
+    parse_players,
+)
 
 ROOT_DIR = Path(__file__).parent
 
@@ -36,9 +48,6 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-
-# FiveM API base URL
-FIVEM_API_BASE = "https://servers-frontend.fivem.net/api/servers/single"
 
 # JWT Configuration
 JWT_ALGORITHM = "HS256"
@@ -135,11 +144,7 @@ async def check_brute_force(ip: str, email: str):
     attempt = await db.login_attempts.find_one({"identifier": identifier})
     if attempt:
         if attempt.get("locked_until"):
-            locked_until = attempt["locked_until"]
-            if isinstance(locked_until, str):
-                locked_until = datetime.fromisoformat(locked_until)
-            if locked_until.tzinfo is None:
-                locked_until = locked_until.replace(tzinfo=timezone.utc)
+            locked_until = to_utc_datetime(attempt["locked_until"])
             if locked_until > datetime.now(timezone.utc):
                 raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
     return identifier
@@ -220,8 +225,7 @@ async def login(input: UserLogin, request: Request, response: Response):
     access_token = create_access_token(user_id, email, role)
     refresh_token = create_refresh_token(user_id)
     
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=900, path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
+    set_auth_cookies(response, access_token, refresh_token)
     
     return {
         "id": user_id,
@@ -232,8 +236,7 @@ async def login(input: UserLogin, request: Request, response: Response):
 
 @api_router.post("/auth/logout")
 async def logout(response: Response):
-    response.delete_cookie(key="access_token", path="/")
-    response.delete_cookie(key="refresh_token", path="/")
+    clear_auth_cookies(response)
     return {"message": "Logged out successfully"}
 
 @api_router.get("/auth/me")
@@ -259,7 +262,7 @@ async def refresh_token(request: Request, response: Response):
         user_id = str(user["_id"])
         access_token = create_access_token(user_id, user["email"], user.get("role", "user"))
         
-        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=900, path="/")
+        set_auth_cookies(response, access_token)
         
         return {"message": "Token refreshed"}
     except jwt.ExpiredSignatureError:
@@ -290,11 +293,7 @@ async def reset_password(input: ResetPassword):
     if not token_doc:
         raise HTTPException(status_code=400, detail="Invalid or expired token")
     
-    expires_at = token_doc["expires_at"]
-    if isinstance(expires_at, str):
-        expires_at = datetime.fromisoformat(expires_at)
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    expires_at = to_utc_datetime(token_doc["expires_at"])
     
     if expires_at < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="Token expired")
@@ -343,8 +342,7 @@ async def google_auth_callback(input: GoogleAuthCallback, response: Response):
             access_token = create_access_token(user_id, email, role)
             refresh_token = create_refresh_token(user_id)
             
-            response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=900, path="/")
-            response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
+            set_auth_cookies(response, access_token, refresh_token)
             
             return {
                 "id": user_id,
@@ -507,119 +505,60 @@ class SnapshotResponse(BaseModel):
     status: str
     timestamp: str
 
-# Helper function to extract identifiers from FiveM data
-def extract_identifiers(data: Dict[str, Any]) -> Dict[str, Optional[str]]:
-    """Extract Discord, License, XBL identifiers from server data"""
-    identifiers = {
-        "discord": None,
-        "license_id": None,
-        "xbl": None
-    }
-    
-    if "Data" in data:
-        server_data = data.get("Data", {})
-        vars_data = server_data.get("vars", {})
-        if vars_data and isinstance(vars_data, dict):
-            identifiers["discord"] = vars_data.get("Discord") or vars_data.get("discord")
-            
-        owners = server_data.get("ownerAvatar") or server_data.get("owner")
-        if isinstance(owners, list):
-            for owner in owners:
-                if isinstance(owner, str):
-                    if owner.startswith("discord:") and not identifiers["discord"]:
-                        identifiers["discord"] = owner.replace("discord:", "")
-                    elif owner.startswith("license:") and not identifiers["license_id"]:
-                        identifiers["license_id"] = owner.replace("license:", "")
-                    elif owner.startswith("xbl:") and not identifiers["xbl"]:
-                        identifiers["xbl"] = owner.replace("xbl:", "")
-    
-    return identifiers
+SERVER_FIELDS = ("name", "discord", "license_id", "xbl", "players", "max_players", "ping", "game_type")
 
-def extract_full_server_data(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract ALL available data from FiveM API response"""
-    if "Data" not in data:
-        return {"status": "error", "error": "Invalid response structure"}
-    
-    server_data = data.get("Data", {})
-    vars_data = server_data.get("vars", {})
-    identifiers = extract_identifiers(data)
-    
-    hostname = server_data.get("hostname", "Unknown")
-    clean_hostname = re.sub(r'\^[0-9]', '', hostname)
-    
-    all_vars = {}
-    for key, value in vars_data.items():
-        all_vars[key] = value
-    
-    return {
-        "status": "online",
-        "endpoint": data.get("EndPoint", ""),
-        "hostname": hostname,
-        "hostname_clean": clean_hostname,
-        "gametype": server_data.get("gametype", "Unknown"),
-        "mapname": server_data.get("mapname", "Unknown"),
-        "clients": server_data.get("clients", 0),
-        "sv_maxclients": server_data.get("sv_maxclients", 0) or server_data.get("svMaxclients", 0),
-        "server_version": server_data.get("server", ""),
-        "enhanced_host_support": server_data.get("enhancedHostSupport", False),
-        "discord": identifiers["discord"] or vars_data.get("Discord", "N/A"),
-        "license_id": identifiers["license_id"] or "N/A",
-        "xbl": identifiers["xbl"] or "N/A",
-        "project_name": vars_data.get("sv_projectName", ""),
-        "project_desc": vars_data.get("sv_projectDesc", ""),
-        "locale": vars_data.get("locale", ""),
-        "gamename": vars_data.get("gamename", ""),
-        "tags": vars_data.get("tags", ""),
-        "premium": vars_data.get("premium", ""),
-        "onesync_enabled": vars_data.get("onesync_enabled", "false"),
-        "sv_enforceGameBuild": vars_data.get("sv_enforceGameBuild", ""),
-        "sv_pureLevel": vars_data.get("sv_pureLevel", ""),
-        "sv_scriptHookAllowed": vars_data.get("sv_scriptHookAllowed", "false"),
-        "sv_lan": vars_data.get("sv_lan", "false"),
-        "txAdmin_version": vars_data.get("txAdmin-version", ""),
-        "banner_connecting": vars_data.get("banner_connecting", ""),
-        "banner_detail": vars_data.get("banner_detail", ""),
-        "resources": server_data.get("resources", []),
-        "resources_count": len(server_data.get("resources", [])),
-        "all_vars": all_vars
-    }
+
+def fivem_http_exception(err: FiveMApiError) -> HTTPException:
+    return HTTPException(status_code=err.status_code, detail=err.detail)
+
+
+def server_fields(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Pick the monitored server fields out of a :func:`fetch_server_data` result."""
+    numeric_defaults = {"players": 0, "max_players": 0, "ping": 0}
+    return {field: data.get(field, numeric_defaults.get(field)) for field in SERVER_FIELDS}
+
+
+def build_snapshot_doc(server_id: str, data: Dict[str, Any], timestamp: datetime) -> Dict[str, Any]:
+    """Build the Mongo document for a snapshot of a fetched server state."""
+    snapshot = ServerSnapshot(
+        server_id=server_id,
+        status=data.get("status", "unknown"),
+        timestamp=timestamp,
+        **server_fields(data)
+    )
+    snapshot_doc = snapshot.model_dump()
+    snapshot_doc['timestamp'] = snapshot_doc['timestamp'].isoformat()
+    return snapshot_doc
+
 
 async def fetch_server_data(server_id: str) -> Dict[str, Any]:
-    """Fetch server data from FiveM API"""
-    async with httpx.AsyncClient(timeout=15.0) as http_client:
-        try:
-            url = f"{FIVEM_API_BASE}/{server_id}"
-            response = await http_client.get(url, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "Referer": "https://servers.fivem.net/"
-            })
-            
-            if response.status_code == 200:
-                data = response.json()
-                full_data = extract_full_server_data(data)
-                
-                return {
-                    "status": "online",
-                    "name": full_data.get("hostname_clean") or full_data.get("hostname", "Unknown"),
-                    "discord": full_data.get("discord", "N/A"),
-                    "license_id": full_data.get("license_id", "N/A"),
-                    "xbl": full_data.get("xbl", "N/A"),
-                    "players": full_data.get("clients", 0),
-                    "max_players": full_data.get("sv_maxclients", 0),
-                    "ping": 0,
-                    "game_type": full_data.get("gametype", "Unknown"),
-                    "full_data": full_data
-                }
-            elif response.status_code == 404:
-                return {"status": "not_found", "error": "Server not found"}
-            else:
-                return {"status": "error", "error": f"HTTP {response.status_code}"}
-                
-        except httpx.TimeoutException:
+    """Fetch server data from FiveM API, reporting failures as a status instead of raising"""
+    try:
+        data = await fetch_server_json(server_id)
+    except FiveMApiError as err:
+        if err.upstream_status == 404:
+            return {"status": "not_found", "error": "Server not found"}
+        if err.upstream_status is not None:
+            return {"status": "error", "error": f"HTTP {err.upstream_status}"}
+        if err.status_code == 504:
             return {"status": "timeout", "error": "Connection timeout"}
-        except Exception as e:
-            logger.error(f"Error fetching server {server_id}: {str(e)}")
-            return {"status": "error", "error": str(e)}
+        logger.error(f"Error fetching server {server_id}: {err.detail}")
+        return {"status": "error", "error": err.detail}
+
+    full_data = extract_full_server_data(data)
+
+    return {
+        "status": "online",
+        "name": full_data.get("hostname_clean") or full_data.get("hostname", "Unknown"),
+        "discord": full_data.get("discord", "N/A"),
+        "license_id": full_data.get("license_id", "N/A"),
+        "xbl": full_data.get("xbl", "N/A"),
+        "players": full_data.get("clients", 0),
+        "max_players": full_data.get("sv_maxclients", 0),
+        "ping": 0,
+        "game_type": full_data.get("gametype", "Unknown"),
+        "full_data": full_data
+    }
 
 async def update_server_data(server_id: str):
     """Update server data and save snapshot"""
@@ -637,36 +576,11 @@ async def update_server_data(server_id: str):
         }
         
         if data.get("status") == "online":
-            update_data.update({
-                "name": data.get("name"),
-                "discord": data.get("discord"),
-                "license_id": data.get("license_id"),
-                "xbl": data.get("xbl"),
-                "players": data.get("players", 0),
-                "max_players": data.get("max_players", 0),
-                "ping": data.get("ping", 0),
-                "game_type": data.get("game_type")
-            })
+            update_data.update(server_fields(data))
         
         await db.servers.update_one({"server_id": server_id}, {"$set": update_data})
         
-        snapshot = ServerSnapshot(
-            server_id=server_id,
-            name=data.get("name"),
-            discord=data.get("discord"),
-            license_id=data.get("license_id"),
-            xbl=data.get("xbl"),
-            players=data.get("players", 0),
-            max_players=data.get("max_players", 0),
-            ping=data.get("ping", 0),
-            game_type=data.get("game_type"),
-            status=data.get("status", "unknown"),
-            timestamp=now
-        )
-        
-        snapshot_doc = snapshot.model_dump()
-        snapshot_doc['timestamp'] = snapshot_doc['timestamp'].isoformat()
-        await db.server_snapshots.insert_one(snapshot_doc)
+        await db.server_snapshots.insert_one(build_snapshot_doc(server_id, data, now))
         
         logger.info(f"Updated server {server_id}: {data.get('status')}")
         
@@ -772,16 +686,9 @@ async def add_server(input: ServerCreate, request: Request):
     server = Server(
         server_id=input.server_id,
         status=data.get("status", "unknown"),
-        name=data.get("name"),
-        discord=data.get("discord"),
-        license_id=data.get("license_id"),
-        xbl=data.get("xbl"),
-        players=data.get("players", 0),
-        max_players=data.get("max_players", 0),
-        ping=data.get("ping", 0),
-        game_type=data.get("game_type"),
         last_updated=now,
-        created_at=now
+        created_at=now,
+        **server_fields(data)
     )
     
     server_doc = server.model_dump()
@@ -790,23 +697,7 @@ async def add_server(input: ServerCreate, request: Request):
     
     await db.servers.insert_one(server_doc)
     
-    snapshot = ServerSnapshot(
-        server_id=input.server_id,
-        name=data.get("name"),
-        discord=data.get("discord"),
-        license_id=data.get("license_id"),
-        xbl=data.get("xbl"),
-        players=data.get("players", 0),
-        max_players=data.get("max_players", 0),
-        ping=data.get("ping", 0),
-        game_type=data.get("game_type"),
-        status=data.get("status", "unknown"),
-        timestamp=now
-    )
-    
-    snapshot_doc = snapshot.model_dump()
-    snapshot_doc['timestamp'] = snapshot_doc['timestamp'].isoformat()
-    await db.server_snapshots.insert_one(snapshot_doc)
+    await db.server_snapshots.insert_one(build_snapshot_doc(input.server_id, data, now))
     
     return ServerResponse(
         id=server.id,
@@ -847,84 +738,24 @@ async def delete_server(server_id: str, request: Request):
 async def get_server_players(server_id: str, request: Request):
     """Get players list with identifiers for a server from FiveM API"""
     await get_current_user(request)
-    
-    async with httpx.AsyncClient(timeout=15.0) as http_client:
-        try:
-            url = f"{FIVEM_API_BASE}/{server_id}"
-            response = await http_client.get(url, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "Referer": "https://servers.fivem.net/"
-            })
-            
-            if response.status_code == 200:
-                raw_data = response.json()
-                server_data = raw_data.get("Data", {})
-                players_raw = server_data.get("players", [])
-                
-                players_parsed = []
-                for player in players_raw:
-                    identifiers = player.get("identifiers", [])
-                    
-                    parsed_ids = {
-                        "discord": None,
-                        "license": None,
-                        "license2": None,
-                        "fivem": None,
-                        "live": None,
-                        "xbl": None,
-                        "steam": None,
-                        "ip": None
-                    }
-                    
-                    for identifier in identifiers:
-                        if isinstance(identifier, str):
-                            if identifier.startswith("discord:"):
-                                parsed_ids["discord"] = identifier.replace("discord:", "")
-                            elif identifier.startswith("license2:"):
-                                parsed_ids["license2"] = identifier.replace("license2:", "")
-                            elif identifier.startswith("license:"):
-                                parsed_ids["license"] = identifier.replace("license:", "")
-                            elif identifier.startswith("fivem:"):
-                                parsed_ids["fivem"] = identifier.replace("fivem:", "")
-                            elif identifier.startswith("live:"):
-                                parsed_ids["live"] = identifier.replace("live:", "")
-                            elif identifier.startswith("xbl:"):
-                                parsed_ids["xbl"] = identifier.replace("xbl:", "")
-                            elif identifier.startswith("steam:"):
-                                parsed_ids["steam"] = identifier.replace("steam:", "")
-                            elif identifier.startswith("ip:"):
-                                parsed_ids["ip"] = identifier.replace("ip:", "")
-                    
-                    players_parsed.append({
-                        "id": player.get("id"),
-                        "name": player.get("name", "Unknown"),
-                        "ping": player.get("ping", 0),
-                        "endpoint": player.get("endpoint", ""),
-                        "identifiers_raw": identifiers,
-                        **parsed_ids
-                    })
-                
-                players_parsed.sort(key=lambda x: x.get("id", 0))
-                
-                return {
-                    "server_id": server_id,
-                    "server_name": server_data.get("hostname", "Unknown"),
-                    "total_players": len(players_parsed),
-                    "max_players": server_data.get("sv_maxclients", 0) or server_data.get("svMaxclients", 0),
-                    "players": players_parsed
-                }
-            elif response.status_code == 404:
-                raise HTTPException(status_code=404, detail="Server not found on FiveM network")
-            else:
-                raise HTTPException(status_code=response.status_code, detail=f"FiveM API error: {response.status_code}")
-                
-        except httpx.TimeoutException:
-            raise HTTPException(status_code=504, detail="Connection to FiveM API timed out")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"Error fetching players for {server_id}: {str(e)}")
-            raise HTTPException(status_code=500, detail=str(e))
+
+    try:
+        raw_data = await fetch_server_json(server_id)
+    except FiveMApiError as err:
+        if err.upstream_status is None and err.status_code == 500:
+            logger.error(f"Error fetching players for {server_id}: {err.detail}")
+        raise fivem_http_exception(err)
+
+    server_data = raw_data.get("Data", {})
+    players = parse_players(server_data.get("players", []))
+
+    return {
+        "server_id": server_id,
+        "server_name": server_data.get("hostname", "Unknown"),
+        "total_players": len(players),
+        "max_players": max_clients(server_data),
+        "players": players
+    }
 
 
 class SearchQuery(BaseModel):
@@ -940,9 +771,9 @@ class SearchQuery(BaseModel):
 async def search_players_across_servers(query: SearchQuery, request: Request):
     """Search for a player by identifier across ALL monitored servers"""
     await get_current_user(request)
-    
+
     servers = await db.servers.find({}, {"_id": 0, "server_id": 1, "name": 1, "status": 1}).to_list(1000)
-    
+
     if not servers:
         return {
             "query": query.model_dump(),
@@ -950,146 +781,66 @@ async def search_players_across_servers(query: SearchQuery, request: Request):
             "total_matches": 0,
             "results": []
         }
-    
+
+    query_values = query.model_dump()
     results = []
     servers_scanned = 0
     servers_with_identifiers = 0
-    
-    async with httpx.AsyncClient(timeout=15.0) as http_client:
+
+    async with fivem_client() as http_client:
         for server in servers:
             server_id = server.get("server_id")
             if not server_id:
                 continue
-                
+
             try:
-                url = f"{FIVEM_API_BASE}/{server_id}"
-                response = await http_client.get(url, headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                    "Referer": "https://servers.fivem.net/"
-                })
-                
-                servers_scanned += 1
-                
-                if response.status_code != 200:
-                    continue
-                    
-                raw_data = response.json()
-                server_data = raw_data.get("Data", {})
-                players_raw = server_data.get("players", [])
-                
-                server_name = server_data.get("hostname", server.get("name", "Unknown"))
-                server_name_clean = re.sub(r'\^[0-9]', '', server_name)
-                
-                has_identifiers = False
-                
-                for player in players_raw:
-                    identifiers = player.get("identifiers", [])
-                    player_name = player.get("name", "Unknown")
-                    
-                    if identifiers:
-                        has_identifiers = True
-                    
-                    player_ids = {
-                        "discord": None,
-                        "license": None,
-                        "license2": None,
-                        "fivem": None,
-                        "live": None,
-                        "xbl": None,
-                        "steam": None,
-                        "ip": None
-                    }
-                    
-                    for identifier in identifiers:
-                        if isinstance(identifier, str):
-                            if identifier.startswith("discord:"):
-                                player_ids["discord"] = identifier.replace("discord:", "")
-                            elif identifier.startswith("license2:"):
-                                player_ids["license2"] = identifier.replace("license2:", "")
-                            elif identifier.startswith("license:"):
-                                player_ids["license"] = identifier.replace("license:", "")
-                            elif identifier.startswith("fivem:"):
-                                player_ids["fivem"] = identifier.replace("fivem:", "")
-                            elif identifier.startswith("live:"):
-                                player_ids["live"] = identifier.replace("live:", "")
-                            elif identifier.startswith("xbl:"):
-                                player_ids["xbl"] = identifier.replace("xbl:", "")
-                            elif identifier.startswith("steam:"):
-                                player_ids["steam"] = identifier.replace("steam:", "")
-                            elif identifier.startswith("ip:"):
-                                player_ids["ip"] = identifier.replace("ip:", "")
-                    
-                    match = False
-                    matched_fields = []
-                    
-                    if query.discord and player_ids["discord"]:
-                        if query.discord.lower() in player_ids["discord"].lower():
-                            match = True
-                            matched_fields.append("discord")
-                    
-                    if query.xbox and (player_ids["xbl"] or player_ids["live"]):
-                        xbox_val = player_ids["xbl"] or player_ids["live"]
-                        if query.xbox.lower() in xbox_val.lower():
-                            match = True
-                            matched_fields.append("xbox/live")
-                    
-                    if query.steam and player_ids["steam"]:
-                        if query.steam.lower() in player_ids["steam"].lower():
-                            match = True
-                            matched_fields.append("steam")
-                    
-                    # Steam name search
-                    if query.steam_name and player_name:
-                        if query.steam_name.lower() in player_name.lower():
-                            match = True
-                            matched_fields.append("steam_name")
-                    
-                    if query.license and (player_ids["license"] or player_ids["license2"]):
-                        license_val = player_ids["license"] or player_ids["license2"]
-                        if query.license.lower() in license_val.lower():
-                            match = True
-                            matched_fields.append("license")
-                    
-                    if query.fivem and player_ids["fivem"]:
-                        if query.fivem.lower() in player_ids["fivem"].lower():
-                            match = True
-                            matched_fields.append("fivem")
-                    
-                    if query.hwid and player_ids["license2"]:
-                        if query.hwid.lower() in player_ids["license2"].lower():
-                            match = True
-                            matched_fields.append("hwid/license2")
-                    
-                    if match:
-                        results.append({
-                            "server_id": server_id,
-                            "server_name": server_name_clean,
-                            "player_id": player.get("id"),
-                            "player_name": player_name,
-                            "ping": player.get("ping", 0),
-                            "matched_fields": matched_fields,
-                            "identifiers": {
-                                "discord": player_ids["discord"],
-                                "steam": player_ids["steam"],
-                                "license": player_ids["license"],
-                                "license2": player_ids["license2"],
-                                "fivem": player_ids["fivem"],
-                                "xbl": player_ids["xbl"],
-                                "live": player_ids["live"]
-                            }
-                        })
-                
-                if has_identifiers:
-                    servers_with_identifiers += 1
-                    
-            except Exception as e:
-                logger.error(f"Error searching server {server_id}: {str(e)}")
+                raw_data = await fetch_server_json(server_id, http_client)
+            except FiveMApiError as err:
+                if err.upstream_status is not None:
+                    servers_scanned += 1
+                else:
+                    logger.error(f"Error searching server {server_id}: {err.detail}")
                 continue
-            
+
+            servers_scanned += 1
+            server_data = raw_data.get("Data", {})
+            server_name_clean = clean_hostname(
+                server_data.get("hostname", server.get("name", "Unknown"))
+            )
+
+            has_identifiers = False
+
+            for player in server_data.get("players", []):
+                identifiers = player.get("identifiers", [])
+                player_name = player.get("name", "Unknown")
+
+                if identifiers:
+                    has_identifiers = True
+
+                player_ids = parse_player_identifiers(identifiers)
+                matched_fields = match_player(query_values, player_ids, player_name)
+
+                if matched_fields:
+                    results.append({
+                        "server_id": server_id,
+                        "server_name": server_name_clean,
+                        "player_id": player.get("id"),
+                        "player_name": player_name,
+                        "ping": player.get("ping", 0),
+                        "matched_fields": matched_fields,
+                        "identifiers": {
+                            key: player_ids[key]
+                            for key in ("discord", "steam", "license", "license2", "fivem", "xbl", "live")
+                        }
+                    })
+
+            if has_identifiers:
+                servers_with_identifiers += 1
+
             await asyncio.sleep(0.2)
-    
+
     return {
-        "query": query.model_dump(),
+        "query": query_values,
         "total_servers_scanned": servers_scanned,
         "servers_with_identifiers": servers_with_identifiers,
         "total_matches": len(results),
@@ -1100,37 +851,20 @@ async def search_players_across_servers(query: SearchQuery, request: Request):
 async def get_server_full_data(server_id: str, request: Request):
     """Get FULL detailed data for a server from FiveM API"""
     await get_current_user(request)
-    
-    async with httpx.AsyncClient(timeout=15.0) as http_client:
-        try:
-            url = f"{FIVEM_API_BASE}/{server_id}"
-            response = await http_client.get(url, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "Referer": "https://servers.fivem.net/"
-            })
-            
-            if response.status_code == 200:
-                raw_data = response.json()
-                full_data = extract_full_server_data(raw_data)
-                
-                return {
-                    "server_id": server_id,
-                    "status": "online",
-                    "extracted_data": full_data,
-                    "raw_api_response": raw_data
-                }
-            elif response.status_code == 404:
-                raise HTTPException(status_code=404, detail="Server not found on FiveM network")
-            else:
-                raise HTTPException(status_code=response.status_code, detail=f"FiveM API error: {response.status_code}")
-                
-        except httpx.TimeoutException:
-            raise HTTPException(status_code=504, detail="Connection to FiveM API timed out")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"Error fetching full data for {server_id}: {str(e)}")
-            raise HTTPException(status_code=500, detail=str(e))
+
+    try:
+        raw_data = await fetch_server_json(server_id)
+    except FiveMApiError as err:
+        if err.upstream_status is None and err.status_code == 500:
+            logger.error(f"Error fetching full data for {server_id}: {err.detail}")
+        raise fivem_http_exception(err)
+
+    return {
+        "server_id": server_id,
+        "status": "online",
+        "extracted_data": extract_full_server_data(raw_data),
+        "raw_api_response": raw_data
+    }
 
 @api_router.get("/servers/{server_id}/history", response_model=List[SnapshotResponse])
 async def get_server_history(server_id: str, request: Request, limit: int = 100):
